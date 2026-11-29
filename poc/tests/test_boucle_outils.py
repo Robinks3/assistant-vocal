@@ -369,3 +369,44 @@ def test_annonce_de_musique_non_confirmee_remplacee(monkeypatch, chemin):
     reponse, actions = c.repondre("mets de la musique")
     assert reponse == "Je n'ai pas réussi à lancer cette musique."
     assert actions and "(non joué)" in actions[0]
+
+
+@CHEMINS
+def test_reprise_rappelle_la_derniere_action(monkeypatch, chemin):
+    """« non, pas ça » arrive au LLM avec ce qui vient d'être fait, et la même musique n'est jamais rejouée."""
+    piste = ("jouer_musique", {"recherche": "Essai", "type": "track"})
+    c, ha = monter(monkeypatch, chemin, [("outils", [piste]), ("texte", "Voilà."),
+                                         ("outils", [piste]), ("texte", "Voilà.")])
+    envois = []
+
+    def musique(*a, **k):
+        envois.append(k)
+        return {"ok": True, "confirme": True, "lance": "Essai de Lou Fictif"}
+    ha.musique, ha.ENCEINTES_MUSIQUE = musique, {}
+    assistant = assistant_requete(ha)
+    with assistant.requete(appareil="tablette"):
+        c.repondre("mets essai")
+        assert c.indication_geste("question") == ""
+        c.repondre("non, pas ça")
+    assert envois == [{}, {"autre_version": True}]
+    envoye = json.dumps(c.client.recus[2], ensure_ascii=False, default=str)
+    assert "Ta dernière action" in envoye and "Lancé : Essai de Lou Fictif." in envoye
+    # Un autre appareil n'hérite de rien.
+    with assistant.requete(appareil="telephone"):
+        assert c.indication_geste("commande") == ""
+
+
+@pytest.mark.parametrize("phrase,reprise", [
+    ("non", True), ("Non je voulais l'autre", True), ("c'est pas ça", True), ("tu t'es trompé", True),
+    ("pas celle-là", True), ("mets du jazz", False), ("allume le salon", False), ("quel nom porte ce titre", False)])
+def test_phrases_de_reprise(phrase, reprise):
+    assert bool(A.REPRISE.search(phrase)) is reprise
+
+
+def test_reprise_oubliee_apres_le_delai(monkeypatch):
+    c, ha = monter(monkeypatch, "openai", [])
+    assistant = assistant_requete(ha)
+    with assistant.requete(appareil="tablette"):
+        c.gestes[c.cle_historique()] = {"t": A.time.time() - A.DUREE_REPRISE - 1, "demande": "x", "actions": ["y"],
+                                        "lance": "", "musique": None}
+        assert c.indication_geste("commande") == ""

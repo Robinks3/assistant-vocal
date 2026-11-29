@@ -139,6 +139,8 @@ class CerveauAvecRepli:
         self.principal, self.secours, self.sonde = local, secours, sonde
         self.historiques = local.historiques
         secours.historiques = local.historiques  # une conversation, deux cerveaux : « éteins-la » survit au repli
+        if isinstance(local, A.Cerveau):  # la dernière action aussi, pour « non, pas ça »
+            secours.__dict__["_gestes"] = local.gestes
         self._dernier = local
         self._signale = True  # dernier état écrit au journal : vrai = joignable
 
