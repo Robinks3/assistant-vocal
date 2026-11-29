@@ -4,6 +4,14 @@ Journal du serveur (`poc/`) et de l'appli Home Assistant (`ha-app/`). L'appli An
 `android/VERSION.md`. La version s'affiche au démarrage du serveur et dans les capacités annoncées aux
 satellites.
 
+## Serveur 0.62.0 (2026-11-29), reprise sur « non, pas ça »
+
+Mineure. Appli Home Assistant 0.62.0.
+- La demande envoyée au LLM rappelle, pendant 5 minutes, ce que la dernière demande du même appareil et de la même personne a fait : phrase, actions, recherche de musique et morceau lancé. L'historique ne gardait que les phrases, 2 minutes.
+- Consigne : une action dite fausse n'est jamais refaite à l'identique, et sans savoir quoi changer l'assistant demande ce qui n'allait pas.
+- Après une phrase de reprise, la même recherche de musique écarte le morceau en cours (`autre_version` forcé).
+- Limite : seules les actions passées par le LLM sont rappelées, pas celles du dictionnaire ni des routines.
+
 ## Serveur 0.61.1 (2026-11-29), version originale d'un morceau
 
 - Correctif : « mets la version originale en anglais » relançait le morceau en cours. Appli Home Assistant 0.61.1.

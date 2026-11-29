@@ -111,7 +111,7 @@ _EX_ARTISTE_3 = str(_TEXTES_MUSIQUE.get("exemple_artiste_3") or _EX_ARTISTE)
 SCRIPT_LANCER = str(MUSIQUE_MAISON.get("script_lancer") or "")
 LLM_MAISON = maison.CONFIG.get("llm") or {}
 
-VERSION = "0.61.1"
+VERSION = "0.62.0"
 DATE_VERSION = "2026-10-31"
 
 ICI = Path(__file__).resolve().parent
@@ -1205,6 +1205,12 @@ MODES_OUTILS = {"commande": ("appeler_service", "jouer_musique", "lire_etat"),
                 "proposer": ("proposer_routine", "lire_etat"),
                 "question": ("lire_etat",)}
 MODES_ISOLES = ("proposer", "question")
+# Reprise : ce que la dernière demande a fait est rappelé au LLM pendant ce délai (l'historique, lui, ne garde
+# que les phrases, 2 minutes).
+DUREE_REPRISE = 300.0
+# Phrase qui dit que la dernière action était fausse. Sert seulement à ne jamais rejouer la même musique.
+REPRISE = re.compile(r"^\W*(non|mauvais|erreur)\b|\bpas (ça|celui-là|celle-là|la bonne|le bon|ce que (je|j'))"
+                     r"|\btu t'es trompée?\b|\b(c'est|ce n'est) pas\b|\bje voulais\b|\bj'(ai|avais) (dit|demandé)\b", re.I)
 INDISPONIBLE = {"erreur": "outil indisponible"}
 # Parole écrite par le serveur pendant ce tour (reformulation d'une routine) : elle remplace la réponse du LLM.
 PAROLE_FIXEE = contextvars.ContextVar("parole_fixee", default=None)
@@ -1286,6 +1292,9 @@ jouer_musique, avec le titre et l'artiste tels que dits. Annonce ensuite simplem
 Autre version d'un morceau (« la version originale », « en anglais », « pas celle-là ») : jouer_musique avec autre_version
 à true, et retrouve toi-même, à partir de la demande et de la musique en cours, le titre d'origine (souvent différent du
 titre repris) et le chanteur d'origine. Si tu ne les connais pas, demande le nom du chanteur sans rien lancer.
+Quand la demande dit que ta dernière action était fausse (« non », « pas ça », « je voulais... »), ne la refais pas à
+l'identique : change ce qui était faux (appareil, valeur, titre, chanteur, avec autre_version pour la musique). Si tu
+ne sais pas quoi changer, demande ce qui n'allait pas sans rien faire.
 Sans champ lance dans le résultat de jouer_musique, ne dis jamais que c'est lancé : dis ce qu'indique le champ attention ou erreur. « Mets de la musique » sans précision : @SCRIPT_LANCER@.
 Entrée HDMI, chaîne ou appli de la télé : media_player.select_source avec donnees {{"source": "HDMI3"}},
 le nom exact de la source étant donné entre crochets sur la ligne de la télé.
@@ -1403,6 +1412,31 @@ class Cerveau:
         artiste = f" de {m['artiste'][:80]}" if m["artiste"] else ""
         return f" Musique en cours : « {m['titre'][:120]} »{artiste}."
 
+    @property
+    def gestes(self):
+        """(personne, appareil) -> ce que sa dernière demande a fait, pour la reprise."""
+        return self.__dict__.setdefault("_gestes", {})
+
+    def geste_recent(self):
+        cle = self.cle_historique()
+        g = self.gestes.get(cle) if cle else None
+        return g if g and time.time() - g["t"] <= DUREE_REPRISE else None
+
+    def indication_geste(self, mode):
+        """Rappel de la dernière action de cet appareil, ajouté à la demande : sans lui, « non, pas ça » ne dit
+        pas au LLM ce qu'il avait cherché ni lancé."""
+        g = None if mode in MODES_ISOLES else self.geste_recent()
+        if not g:
+            return ""
+        texte = (f" Ta dernière action, il y a {int(time.time() - g['t'])} s, pour « {g['demande'][:200]} » : "
+                 f"{', '.join(g['actions'])[:400]}.")
+        if g["musique"]:
+            recherche, artiste = g["musique"][:2]
+            texte += f" Recherche envoyée : « {recherche[:120]} »" + (f", artiste « {artiste[:80]} »." if artiste else ".")
+        if g["lance"]:
+            texte += f" Lancé : {g['lance'][:200]}."
+        return texte
+
     def executer_outil(self, nom, args, texte, noms, actions, musiques):
         """Aiguillage fermé : seul un outil de la liste du tour s'exécute, tout autre nom reçoit
         « outil indisponible » (un appel halluciné ou soufflé par la phrase n'agit jamais)."""
@@ -1428,9 +1462,17 @@ class Cerveau:
                 self.dernieres_actions.append(action_dictionnaire(args))
             return res
         if nom == "jouer_musique":
+            demandee = (str(args.get("recherche") or "").strip(), str(args.get("artiste") or "").strip(),
+                        args.get("type") or "track", args.get("enceinte") or "toutes")
+            autre = args.get("autre_version")
+            g = self.geste_recent()
+            # Une reprise ne relance pas ce qui passe : même recherche après « pas ça », le morceau en cours est écarté.
+            if (not autre and g and g["musique"] and REPRISE.search(texte.replace("\u2019", "'"))
+                    and [normaliser(x) for x in g["musique"]] == [normaliser(x) for x in demandee]):
+                autre = True
+            self.__dict__["_musique_du_tour"] = demandee
             res = self.ha.musique(args.get("recherche"), args.get("type", "track"), args.get("enceinte", "toutes"),
-                                  args.get("artiste", ""),
-                                  **({"autre_version": args["autre_version"]} if args.get("autre_version") else {}))
+                                  args.get("artiste", ""), **({"autre_version": autre} if autre else {}))
             musiques.append(res)
             actions.append(resume_action("music_assistant.play_media",
                                          self.ha.ENCEINTES_MUSIQUE.get(args.get("enceinte") or "toutes"),
@@ -1503,6 +1545,11 @@ class Cerveau:
         reponse = garde_fou_musique(reponse, musiques)
         if mode in MODES_ISOLES:
             return reponse, actions
+        cle = self.cle_historique()
+        if cle and actions:  # une réponse sans action (une question en retour) garde le geste précédent
+            self.gestes[cle] = {"t": time.time(), "demande": texte, "actions": list(actions),
+                                "lance": ", ".join(r["lance"] for r in musiques if r.get("lance")),
+                                "musique": self.__dict__.get("_musique_du_tour")}
         self.historique = historique + [{"role": "user", "content": texte},
                                         {"role": "assistant", "content": reponse or si_vide}]
         return reponse, actions
@@ -1518,9 +1565,10 @@ class Cerveau:
         probables = presélection(texte, liste)
         indice = f" Appareils probables pour cette demande : {probables}." if probables else ""
         messages += historique + [{"role": "user", "content":
-                                   f"[Nous sommes le {jour}.{self.indication_personne} États actuels : {etats}{self.indication_musique()}{indice} Réponds en français.]\n\n{texte}"}]
+                                   f"[Nous sommes le {jour}.{self.indication_personne} États actuels : {etats}{self.indication_musique()}{self.indication_geste(mode)}{indice} Réponds en français.]\n\n{texte}"}]
         actions, relance = [], False
         self.dernieres_actions = []
+        self.__dict__["_musique_du_tour"] = None
         musiques = []  # résultats de jouer_musique, pour garde_fou_musique
         outils = outils_avec_entites(self.ha.entites_llm, mode) if self.ha else []
         noms = {nom_outil(o) for o in outils}
@@ -1685,9 +1733,10 @@ class CerveauClaude(Cerveau):
         if mode in CONSIGNES_MODE:
             systeme.append({"type": "text", "text": self.supplement_mode(mode)})
         messages = list(historique) + [{"role": "user", "content":
-                                         f"[Nous sommes le {jour}.{self.indication_personne} États actuels : {etats}{self.indication_musique()}{indice} Réponds en français.]\n\n{texte}"}]
+                                         f"[Nous sommes le {jour}.{self.indication_personne} États actuels : {etats}{self.indication_musique()}{self.indication_geste(mode)}{indice} Réponds en français.]\n\n{texte}"}]
         actions = []
         self.dernieres_actions = []
+        self.__dict__["_musique_du_tour"] = None
         musiques = []  # résultats de jouer_musique, pour garde_fou_musique
         outils = self.outils_du_mode(mode)
         noms = {o["name"] for o in outils}
