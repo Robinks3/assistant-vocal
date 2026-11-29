@@ -4,6 +4,14 @@ Journal du serveur (`poc/`) et de l'appli Home Assistant (`ha-app/`). L'appli An
 `android/VERSION.md`. La version s'affiche au démarrage du serveur et dans les capacités annoncées aux
 satellites.
 
+## Serveur 0.61.1 (2026-11-29), version originale d'un morceau
+
+- Correctif : « mets la version originale en anglais » relançait le morceau en cours. Appli Home Assistant 0.61.1.
+- La demande envoyée au LLM porte le titre et l'artiste en cours sur les enceintes de la maison (lus en lecture ou en pause, les lecteurs de musique n'étant pas dans les états).
+- `jouer_musique` reçoit `autre_version` : le LLM fournit le titre et le chanteur d'origine, la recherche écarte le morceau en cours (dix résultats au lieu de trois) et, s'il n'y a que lui, rien n'est relancé et l'assistant demande le chanteur voulu.
+- Autre version au même titre : la lecture n'est confirmée que lorsque le lecteur quitte l'ancienne.
+- La sortie du serveur indique si un artiste et `autre_version` ont été envoyés (longueur de l'artiste seulement, sauf en diagnostic).
+
 ## Serveur 0.61.0 (2026-11-10), outil des captures du mot de réveil
 
 - `poc/outils/analyser_captures.py` pour les captures du mot de réveil de l'appli Android 0.53.0. `recuperer` copie les captures de l'appareil par `adb -s <série> exec-out run-as` (série obligatoire, APK de débogage), seulement les fichiers `capture-*`, à plat, et peut effacer sur l'appareil ce qui est copié et vérifié. `lister` montre étiquette, issue, seuil, score maximal et blocs au-dessus du seuil. `rejouer` recalcule les scores avec openWakeWord et le modèle de la capture, compare aux scores de l'appareil et sort un CSV par bloc. `seuils` balaye le seuil et la règle de confirmation de l'appli (reprise de `ConfirmationReveil.kt`) : manqués rattrapés, réveils gardés, faux évités. `ecouter` joue une capture. Dossier : `ASSISTANT_VOCAL_CAPTURES`, sinon `C:/Dev/captures-reveil` sous Windows. Les captures ne vont jamais dans un dépôt. Tests `test_analyser_captures.py`.

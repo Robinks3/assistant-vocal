@@ -111,7 +111,7 @@ _EX_ARTISTE_3 = str(_TEXTES_MUSIQUE.get("exemple_artiste_3") or _EX_ARTISTE)
 SCRIPT_LANCER = str(MUSIQUE_MAISON.get("script_lancer") or "")
 LLM_MAISON = maison.CONFIG.get("llm") or {}
 
-VERSION = "0.61.0"
+VERSION = "0.61.1"
 DATE_VERSION = "2026-10-31"
 
 ICI = Path(__file__).resolve().parent
@@ -668,13 +668,45 @@ class HomeAssistant:
         except Exception:
             return None
 
-    def chercher_musique(self, recherche, type_media, artiste="", fin=None):
+    def en_cours(self):
+        """Ce qui passe sur les enceintes de la maison, en lecture ou en pause : {titre, artiste, uri}, ou
+        None. Le LLM ne voit pas ces lecteurs dans les états : sans ce relevé, « la version originale de
+        cette chanson » ne désigne rien. L'uri n'est connue que par l'entité Spotify, quand elle joue sur
+        ces enceintes."""
+        groupe = self.ENCEINTES_MUSIQUE.get("toutes")
+        if not groupe:
+            return None
+        lus = []
+        for lecteur in dict.fromkeys([groupe, *self.ENCEINTES_MUSIQUE.values()]):
+            if securite.protege(lecteur):
+                continue
+            e = self.lire(lecteur) or {}
+            lus.append((e.get("state"), e.get("attributes") or {}))
+            if e.get("state") == "playing" and lus[-1][1].get("media_title"):
+                break
+        sp = self.lire(self.SPOTIFY) if self.SPOTIFY else None
+        sa = (sp or {}).get("attributes") or {}
+        if not self.SPOTIFY_APPAREIL or sa.get("source") != self.SPOTIFY_APPAREIL:
+            sp, sa = None, {}
+        if sp:
+            lus.append((sp.get("state"), sa))
+        for voulu in ("playing", "paused"):
+            for etat_lu, a in lus:
+                if etat_lu == voulu and a.get("media_title"):
+                    uri = sa.get("media_content_id") if meme_titre(sa.get("media_title"), a["media_title"]) else None
+                    return {"titre": str(a["media_title"]), "artiste": str(a.get("media_artist") or ""), "uri": uri}
+        return None
+
+    def chercher_musique(self, recherche, type_media, artiste="", fin=None, exclure=None):
         """Recherche avec cache et patience (demande du 23/10/2026) : Spotify freine la clé de MA dès
         4 ou 5 recherches rapprochées et rend alors une liste vide après 8 s. Une recherche lente, ou
         vide alors que d'autres viennent d'être faites, est refaite une fois après PAUSE_FREINAGE
         secondes (MA a souvent fini en fond entre-temps) : le résultat porte alors patience=True.
-        Lève RechercheLente si le second essai échoue aussi, ou s'il ne tient pas avant fin."""
-        cle = (normaliser(recherche), type_media, normaliser(artiste))
+        Lève RechercheLente si le second essai échoue aussi, ou s'il ne tient pas avant fin.
+        exclure : morceau en cours (voir en_cours) à ne pas rendre, quand une autre version est demandée."""
+        cle = (normaliser(recherche), type_media, normaliser(artiste),
+               tuple(sorted((k, str(v)) for k, v in exclure.items())) if exclure else None)
+        options = {"exclure": exclure} if exclure else {}
         cache = self.__dict__.setdefault("cache_recherche", {})
         maintenant = time.time()
         for c in [c for c, (t, _) in cache.items() if maintenant - t > self.DUREE_CACHE_RECHERCHE]:
@@ -684,7 +716,7 @@ class HomeAssistant:
         recentes = [t for t in self.__dict__.setdefault("recherches_recentes", []) if maintenant - t < 30]
         self.recherches_recentes = recentes + [maintenant]
         try:
-            trouve = self.chercher_musique_ma(recherche, type_media, artiste)
+            trouve = self.chercher_musique_ma(recherche, type_media, artiste, **options)
             if trouve is None and len(recentes) < 3:
                 return None  # vide et rapide sans rafale : vraiment rien trouvé
         except RechercheLente:
@@ -699,13 +731,13 @@ class HomeAssistant:
             raise RechercheLente()
         time.sleep(self.PAUSE_FREINAGE)
         self.recherches_recentes.append(time.time())
-        trouve = self.chercher_musique_ma(recherche, type_media, artiste)
+        trouve = self.chercher_musique_ma(recherche, type_media, artiste, **options)
         if trouve is None:
             return None
         cache[cle] = (time.time(), trouve)
         return dict(trouve, patience=True)
 
-    def chercher_musique_ma(self, recherche, type_media, artiste=""):
+    def chercher_musique_ma(self, recherche, type_media, artiste="", exclure=None):
         """Meilleur résultat de Music Assistant {nom, uri, titre, artistes, type}, ou None. La recherche
         tolère les fautes de transcription (un nom d'artiste déformé est retrouvé) et répond en 0 à 8 s, alors qu'un
         play_media sur un nom mal reconnu échoue ou dépasse le délai de la tablette (vu le 21/10/2026).
@@ -715,7 +747,10 @@ class HomeAssistant:
         Lève RechercheLente quand MA rend une liste vide après 7 s ou ne répond pas : Spotify ne lui a
         pas répondu à temps (« Spotify Rate Limiter », 22/10/2026), ce qui n'est pas « rien trouvé ». MA
         continue alors la recherche en fond et la garde en cache : la même demande une minute plus tard
-        aboutit."""
+        aboutit.
+
+        Avec exclure, les résultats qui sont le morceau en cours sont écartés, et SeuleVersionEnCours est
+        levée s'il ne reste que lui."""
         import httpx
         if not getattr(self, "entree_mass", None):
             r = self.client.post(f"{self.url}/api/template",
@@ -724,11 +759,12 @@ class HomeAssistant:
         essais = [(recherche, artiste)] if artiste else [(recherche, "")]
         if type_media == "track" and not artiste and len(recherche.split()) > 2:
             essais.append((" ".join(recherche.split()[:-1]), recherche.split()[-1]))  # « titre artiste » dit d'un trait
-        debut = time.time()
+        debut, ecarte = time.time(), False
         for nom, art in essais:
             if time.time() - debut > 3:  # première forme déjà lente : la seconde attendrait autant
                 break
-            corps = {"config_entry_id": self.entree_mass, "name": nom, "media_type": [type_media], "limit": 3}
+            corps = {"config_entry_id": self.entree_mass, "name": nom, "media_type": [type_media],
+                     "limit": 10 if exclure else 3}
             if art:
                 corps["artist"] = art
             try:
@@ -738,16 +774,21 @@ class HomeAssistant:
             if r.status_code >= 400:
                 continue
             trouves = (r.json().get("service_response") or {}).get(type_media + "s") or []
+            if exclure:
+                autres = [x for x in trouves if not est_en_cours(x, exclure)]
+                ecarte, trouves = ecarte or len(autres) < len(trouves), autres
             if trouves:
                 t = next((x for x in trouves if uri_spotify(x.get("uri"))), trouves[0])
                 artistes = [a.get("name", "") for a in t.get("artists") or []]
                 return {"nom": t.get("name", nom) + (f" de {', '.join(artistes)}" if artistes else ""),
                         "uri": t.get("uri"), "titre": t.get("name", nom), "artistes": artistes, "type": type_media}
+        if ecarte:
+            raise SeuleVersionEnCours()
         if time.time() - debut >= 7:
             raise RechercheLente()
         return None
 
-    def musique(self, recherche, type_media="track", enceinte="toutes", artiste=""):
+    def musique(self, recherche, type_media="track", enceinte="toutes", artiste="", autre_version=False):
         """Morceau, artiste, album ou playlist demandé à la voix (« mets tel morceau de tel artiste »,
         21/10/2026) : Music Assistant cherche sur Spotify, puis on joue le meilleur résultat et on vérifie
         sur les enceintes qu'il passe vraiment. Sécurité en dur vérifiée. Une ligne de journal par
@@ -759,7 +800,7 @@ class HomeAssistant:
         trace = {}
         try:
             res = self._musique(str(recherche or "").strip(), type_media, enceinte, str(artiste or "").strip(),
-                                trace, t0 + self.DELAI_MUSIQUE)
+                                trace, t0 + self.DELAI_MUSIQUE, autre_version in (True, "true"))
         except Exception as e:  # HA qui redémarre, délai dépassé : l'ordre a pu partir quand même
             res = {"ok": False, "confirme": False, "attention": f"Home Assistant n'a pas répondu ({e.__class__.__name__}). "
                    "Dis que tu ne sais pas si la musique est partie, sans dire que c'est lancé."}
@@ -770,7 +811,7 @@ class HomeAssistant:
                              "duree_s": round(time.time() - t0, 1), "essai": self.essai})
         return res
 
-    def _musique(self, recherche, type_media, enceinte, artiste, trace, fin):
+    def _musique(self, recherche, type_media, enceinte, artiste, trace, fin, autre_version=False):
         if not recherche:
             return {"erreur": "recherche vide"}
         if not self.ENCEINTES_MUSIQUE.get("toutes"):
@@ -780,8 +821,16 @@ class HomeAssistant:
         refus = acces.controler_service("music_assistant", "play_media", {"entity_id": cible}, personne=self.personne)
         if refus:
             return {"erreur": f"refusé : {refus}. Ne réessaie pas autrement, dis-le simplement."}
+        exclure = None
+        if autre_version:
+            trace["autre_version"] = True
+            exclure = self.en_cours() if type_media == "track" else None
         try:
-            trouve = self.chercher_musique(recherche, type_media, artiste, fin)
+            trouve = self.chercher_musique(recherche, type_media, artiste, fin,
+                                           **({"exclure": exclure} if exclure else {}))
+        except SeuleVersionEnCours:
+            return {"erreur": "la recherche ne trouve que le morceau déjà en cours, rien n'a été changé. Dis-le "
+                              "simplement et demande le titre ou le chanteur de la version voulue."}
         except RechercheLente:
             return {"erreur": "Spotify fait patienter Music Assistant en ce moment, même après un second essai. "
                               "Dis-le simplement et propose de redemander dans une minute."}
@@ -790,6 +839,8 @@ class HomeAssistant:
         if not trouve:
             return {"erreur": f"rien trouvé pour « {recherche} ». Demande de répéter le titre ou l'artiste."}
         trace.update(trouve=trouve["nom"], uri=trouve["uri"])
+        if exclure and meme_titre(exclure["titre"], trouve["titre"]):
+            trouve = dict(trouve, remplace=exclure)  # même titre : l'ancienne version ne doit pas confirmer
         if self.essai:
             return {"ok": True, "lance": trouve["nom"]}
         if cible == self.ENCEINTES_MUSIQUE["toutes"] and uri_spotify(trouve["uri"]):
@@ -1058,7 +1109,24 @@ def correspond(attrs, attendu):
         titre = normaliser(attrs.get("media_title"))
         return (normaliser(attrs.get("media_playlist")) == voulu
                 or (attendu.get("avant") is not None and bool(titre) and titre != normaliser(attendu["avant"])))
-    return meme_titre(attrs.get("media_title"), attendu["titre"])
+    if not meme_titre(attrs.get("media_title"), attendu["titre"]):
+        return False
+    ancien = attendu.get("remplace")
+    return not ancien or any(normaliser(attrs.get(cle)) != normaliser(ancien.get(champ))
+                             for cle, champ in (("media_title", "titre"), ("media_artist", "artiste")))
+
+
+def est_en_cours(piste, en_cours):
+    """La piste de Music Assistant est-elle le morceau qui passe déjà ? Même adresse Spotify, ou même titre
+    complet et un artiste en commun (un single et son album ont deux adresses pour le même enregistrement)."""
+    uri = uri_spotify(piste.get("uri"))
+    if uri and uri == en_cours.get("uri"):
+        return True
+    if normaliser(piste.get("name")) != normaliser(en_cours.get("titre")):
+        return False
+    joue = f" {normaliser(en_cours.get('artiste'))} "
+    noms = (normaliser(a.get("name")) for a in piste.get("artists") or [])
+    return any(n and f" {n} " in joue for n in noms)
 
 
 # ---------------------------------------------------------------- LLM
@@ -1081,8 +1149,11 @@ OUTILS = [
                        f"utilise plutôt {SCRIPT_LANCER}.",
         "parameters": {"type": "object", "properties": {
             "recherche": {"type": "string", "description": "le titre (morceau, album, playlist) ou le nom de l'artiste, "
-                          f"tel que dit, ex. « {_EX_TITRE} » ou « {_EX_ARTISTE_2} »"},
-            "artiste": {"type": "string", "description": f"l'artiste d'un morceau ou d'un album, s'il est dit, ex. « {_EX_ARTISTE} »"},
+                          f"tel que dit, ex. « {_EX_TITRE} » ou « {_EX_ARTISTE_2} ». Pour une autre version : son titre d'origine"},
+            "artiste": {"type": "string", "description": f"l'artiste d'un morceau ou d'un album, s'il est dit, ex. « {_EX_ARTISTE} ». "
+                        "Pour une autre version : le chanteur de la version voulue"},
+            "autre_version": {"type": "boolean", "description": "true quand la demande veut une autre version que "
+                              "le morceau en cours (version originale, en anglais, pas celle-là)"},
             "type": {"type": "string", "enum": ["track", "artist", "album", "playlist"],
                      "description": f"track pour un morceau, artist pour « mets du {_EX_ARTISTE} », album, playlist"},
             "enceinte": {"type": "string", "enum": list(MUSIQUE_MAISON.get("enceintes") or {"toutes": ""}),
@@ -1212,6 +1283,9 @@ orange, purple, pink, yellow, white...), cumulable avec brightness_pct. Blanc ch
 Volume : media_player.volume_set avec donnees {{"volume_level": 0.3}} pour 30 %.@PLAFOND@
 Un morceau, un artiste, un album ou une playlist précis (« mets @EX_TITRE@ de @EX_ARTISTE@ », « mets du @EX_ARTISTE_3@ ») : outil
 jouer_musique, avec le titre et l'artiste tels que dits. Annonce ensuite simplement ce qu'il a lancé (champ lance), sans commenter la recherche.
+Autre version d'un morceau (« la version originale », « en anglais », « pas celle-là ») : jouer_musique avec autre_version
+à true, et retrouve toi-même, à partir de la demande et de la musique en cours, le titre d'origine (souvent différent du
+titre repris) et le chanteur d'origine. Si tu ne les connais pas, demande le nom du chanteur sans rien lancer.
 Sans champ lance dans le résultat de jouer_musique, ne dis jamais que c'est lancé : dis ce qu'indique le champ attention ou erreur. « Mets de la musique » sans précision : @SCRIPT_LANCER@.
 Entrée HDMI, chaîne ou appli de la télé : media_player.select_source avec donnees {{"source": "HDMI3"}},
 le nom exact de la source étant donné entre crochets sur la ligne de la télé.
@@ -1317,6 +1391,18 @@ class Cerveau:
         if cle is not None:
             self.historiques[cle] = (time.time(), list(messages)[-6:])
 
+    def indication_musique(self):
+        """Le morceau en cours, ajouté à la demande : les lecteurs de musique ne sont pas dans les états."""
+        try:
+            lire_en_cours = getattr(self.ha, "en_cours", None)
+            m = lire_en_cours() if lire_en_cours else None
+        except Exception:  # un relevé raté ne doit pas faire échouer la demande
+            return ""
+        if not m:
+            return ""
+        artiste = f" de {m['artiste'][:80]}" if m["artiste"] else ""
+        return f" Musique en cours : « {m['titre'][:120]} »{artiste}."
+
     def executer_outil(self, nom, args, texte, noms, actions, musiques):
         """Aiguillage fermé : seul un outil de la liste du tour s'exécute, tout autre nom reçoit
         « outil indisponible » (un appel halluciné ou soufflé par la phrase n'agit jamais)."""
@@ -1343,7 +1429,8 @@ class Cerveau:
             return res
         if nom == "jouer_musique":
             res = self.ha.musique(args.get("recherche"), args.get("type", "track"), args.get("enceinte", "toutes"),
-                                  args.get("artiste", ""))
+                                  args.get("artiste", ""),
+                                  **({"autre_version": args["autre_version"]} if args.get("autre_version") else {}))
             musiques.append(res)
             actions.append(resume_action("music_assistant.play_media",
                                          self.ha.ENCEINTES_MUSIQUE.get(args.get("enceinte") or "toutes"),
@@ -1431,7 +1518,7 @@ class Cerveau:
         probables = presélection(texte, liste)
         indice = f" Appareils probables pour cette demande : {probables}." if probables else ""
         messages += historique + [{"role": "user", "content":
-                                   f"[Nous sommes le {jour}.{self.indication_personne} États actuels : {etats}{indice} Réponds en français.]\n\n{texte}"}]
+                                   f"[Nous sommes le {jour}.{self.indication_personne} États actuels : {etats}{self.indication_musique()}{indice} Réponds en français.]\n\n{texte}"}]
         actions, relance = [], False
         self.dernieres_actions = []
         musiques = []  # résultats de jouer_musique, pour garde_fou_musique
@@ -1598,7 +1685,7 @@ class CerveauClaude(Cerveau):
         if mode in CONSIGNES_MODE:
             systeme.append({"type": "text", "text": self.supplement_mode(mode)})
         messages = list(historique) + [{"role": "user", "content":
-                                         f"[Nous sommes le {jour}.{self.indication_personne} États actuels : {etats}{indice} Réponds en français.]\n\n{texte}"}]
+                                         f"[Nous sommes le {jour}.{self.indication_personne} États actuels : {etats}{self.indication_musique()}{indice} Réponds en français.]\n\n{texte}"}]
         actions = []
         self.dernieres_actions = []
         musiques = []  # résultats de jouer_musique, pour garde_fou_musique
@@ -2243,6 +2330,10 @@ class NonConfirme(Exception):
         self.parole = parole
 
 
+class SeuleVersionEnCours(Exception):
+    """La recherche ne rend que le morceau déjà en cours alors qu'une autre version est demandée."""
+
+
 class RechercheLente(Exception):
     """Music Assistant n'a pas eu la réponse de Spotify à temps (recherche vide après 7 s)."""
 
@@ -2435,7 +2526,9 @@ def journaliser_musique(entree):
     """Une ligne par commande de musique, dans journal/musique.jsonl et dans la sortie du serveur, donc
     dans le journal de l'appli HA (ha apps logs local_jarvis). Avant le 22/10/2026, le résultat d'une
     commande de musique n'était écrit nulle part. La demande (une phrase) n'est affichée qu'en diagnostic."""
-    print(f"  [musique] {pour_console(entree.get('demande', ''))} ({entree.get('type', '')}, {entree.get('enceinte', '')})"
+    details = (f", artiste {pour_console(entree['artiste'])}" if entree.get("artiste") else "") + (
+        ", autre version" if entree.get("autre_version") else "")
+    print(f"  [musique] {pour_console(entree.get('demande', ''))} ({entree.get('type', '')}, {entree.get('enceinte', '')}{details})"
           f" par {entree.get('voie') or '-'} sur {entree.get('lecteur') or '-'} : {entree.get('resultat')}"
           f" en {entree.get('duree_s')} s", flush=True)
     try:

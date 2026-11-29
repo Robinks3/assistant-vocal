@@ -208,6 +208,59 @@ def test_resultat_spotify_prefere_a_la_bibliotheque(horloge):
     assert ha.chercher_musique("Thriller", "track")["uri"].startswith("spotify--")
 
 
+REPRISE = {"name": "La Route du Sel", "uri": "spotify://track/reprise", "artists": [{"name": "Lou Fictif"}]}
+ORIGINAL = {"name": "The Salt Road", "uri": "spotify://track/original", "artists": [{"name": "Les Fictifs"}]}
+
+
+def ecoute_de_la_reprise():
+    etats = etats_session_connect()
+    etats[GROUPE]["attributes"].update(media_title="La Route du Sel", media_artist="Lou Fictif")
+    etats[SPOTIFY]["attributes"].update(media_title="La Route du Sel", media_artist="Lou Fictif",
+                                        media_content_id="spotify:track:reprise")
+    return etats
+
+
+def test_morceau_en_cours():
+    ha = ha_avec(FauxHA(ecoute_de_la_reprise()))
+    assert ha.en_cours() == {"titre": "La Route du Sel", "artiste": "Lou Fictif", "uri": "spotify:track:reprise"}
+    assert ha_avec(FauxHA({GROUPE: etat("idle", media_title="Ancien")})).en_cours() is None
+
+
+def test_morceau_en_cours_donne_au_llm():
+    cerveau = A.Cerveau.__new__(A.Cerveau)
+    cerveau.ha = ha_avec(FauxHA(ecoute_de_la_reprise()))
+    assert cerveau.indication_musique() == " Musique en cours : « La Route du Sel » de Lou Fictif."
+    cerveau.ha = None
+    assert cerveau.indication_musique() == ""
+
+
+def test_autre_version_ecarte_le_morceau_en_cours(horloge):
+    client = FauxHA(ecoute_de_la_reprise(), {"music_assistant.search": recherche(horloge, 0.2, [REPRISE, ORIGINAL])})
+    ha = ha_avec(client)
+    ha.essai = True
+    assert ha.musique("La Route du Sel", "track", autre_version=True)["lance"] == "The Salt Road de Les Fictifs"
+    assert client.appels[0][1]["limit"] == 10
+    # Sans le drapeau, la demande ordinaire est inchangée.
+    assert ha.musique("La Route du Sel", "track")["lance"] == "La Route du Sel de Lou Fictif"
+
+
+def test_autre_version_sans_autre_resultat(horloge, journal_musique_temporaire):
+    meme_single = dict(REPRISE, uri="spotify://track/single")
+    client = FauxHA(ecoute_de_la_reprise(),
+                    {"music_assistant.search": recherche(horloge, 0.2, [REPRISE, meme_single])})
+    res = ha_avec(client).musique("La Route du Sel", "track", artiste="Lou Fictif", autre_version=True)
+    assert "déjà en cours" in res["erreur"] and "lance" not in res
+    assert [s for s, _ in client.appels] == ["music_assistant.search"]
+    assert json.loads(journal_musique_temporaire.read_text(encoding="utf-8"))["autre_version"] is True
+
+
+def test_autre_version_au_meme_titre_non_confirmee_par_l_ancienne():
+    ancien = {"titre": "La Route du Sel", "artiste": "Lou Fictif", "uri": None}
+    attendu = {"titre": "La Route du Sel", "type": "track", "remplace": ancien}
+    assert not A.correspond({"media_title": "La Route du Sel", "media_artist": "Lou Fictif"}, attendu)
+    assert A.correspond({"media_title": "La Route du Sel", "media_artist": "Les Fictifs"}, attendu)
+
+
 def test_pas_de_repli_par_ma_apres_la_prise_de_main(horloge, journal_musique_temporaire):
     # Le groupe ne passe jamais en Spotify Connect : pas de music_assistant.play_media, qui se battrait
     # pour le compte avec la session Connect, et une réponse dans l'échéance.
