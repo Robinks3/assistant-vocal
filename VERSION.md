@@ -4,6 +4,10 @@ Journal du serveur (`poc/`) et de l'appli Home Assistant (`ha-app/`). L'appli An
 `android/VERSION.md`. La version s'affiche au démarrage du serveur et dans les capacités annoncées aux
 satellites.
 
+## Dépôt (2026-11-30), sans changement de version
+
+- Dependabot retiré (`.github/dependabot.yml` supprimé) : les dépendances se montent à la main.
+
 ## Serveur 0.62.0 (2026-11-29), reprise sur « non, pas ça »
 
 Mineure. Appli Home Assistant 0.62.0.
