@@ -6,6 +6,23 @@ téléphones. La version et la date de compilation s'affichent dans la couche de
 tablette (un toucher dans le noir), dans l'en-tête des réglages, en pied de l'écran du téléphone et dans la
 notification du service.
 
+## 0.55.0 (2026-12-03), reconnexion seule après une coupure
+
+Mineure (versionCode 96). Après une coupure de courant, un redémarrage de Home Assistant ou une perte du Wi-Fi,
+L'assistant se reconnecte seul, plus vite et même si l'adresse de Home Assistant a changé.
+- Mode « Cet appareil » : la passerelle Home Assistant (`PasserelleHa.kt`) n'essayait que l'adresse enregistrée. Si
+  le routeur redonnait une autre IP à Home Assistant en redémarrant, la tablette restait déconnectée pour toujours.
+  Elle essaie maintenant à tour de rôle la dernière cible qui a répondu, les noms d'hôte de `android_hotes_ha`, puis
+  l'adresse enregistrée, comme le mode serveur depuis la 0.34.0. Ces autres chemins ne servent qu'une fois la clé du
+  serveur retenue, et le jeton comme la clé épinglée restent ceux de l'adresse enregistrée. Une cible qui présente
+  une autre clé est sautée sans alerte, l'alerte reste pour l'adresse enregistrée.
+- Délai entre deux essais croissant (`Relance.kt`) : 1 s, 2 s, 4 s, 8 s puis 15 s au plus, remis à zéro dès que la
+  connexion revient, au lieu de 5 s fixes (passerelle) ou 3 s fixes (serveur).
+- Retour du réseau (`SurveillanceReseau.kt`, permission `ACCESS_NETWORK_STATE`) : dès qu'Android retrouve un réseau,
+  ou que le réseau redevient valide, la passerelle, la transcription du PC et la connexion au serveur sont retentées
+  tout de suite. Une connexion en cours sur l'ancien réseau est abandonnée.
+- Journal `adb logcat -s JarvisPasserelle JarvisReseau` : numéro de l'essai, cible essayée, perte et retour du réseau.
+
 ## 0.54.0 (2026-11-15), journal des réveils
 
 Mineure (versionCode 95). Pour compter les réveils spontanés, que logcat ne montrait pas : seuls les réveils écartés

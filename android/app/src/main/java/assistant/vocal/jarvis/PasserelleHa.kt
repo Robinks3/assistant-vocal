@@ -35,6 +35,8 @@ class PasserelleHa(
     private val routinesMaj: (Int) -> Unit = {},
     /** Une commande annulée par un appui avait déjà fait ces actions (`annule`, serveur 0.60.0), en clair. */
     private val annule: (List<String>) -> Unit = {},
+    /** Noms d'hôte de repli du serveur (0.55.0), séparés par des virgules : `android_hotes_ha` de la configuration. */
+    private val hotes: String = SatelliteService.hotesDe("ha"),
 ) : AutoCloseable {
 
     /** Réponse de HA. Pour une image (serveur 0.18.1), [base64] et [type] remplacent [corps]. */
@@ -62,6 +64,16 @@ class PasserelleHa(
 
     /** Chien de garde (0.38.2) : socket ouverte mais passerelle indisponible depuis trop longtemps. */
     private val garde = GardeReconnexion()
+
+    /** Délai croissant entre deux essais (0.55.0), remis à zéro dès que la passerelle est prête. */
+    private val relance = Relance()
+
+    /**
+     * Numéro de l'essai dans la liste des cibles (0.55.0). Après une coupure de courant, le routeur peut donner une
+     * autre IP à Home Assistant : la tablette essaie alors à tour de rôle la dernière cible qui a répondu, les noms
+     * d'hôte de la configuration, puis l'adresse enregistrée, comme le mode serveur depuis la 0.34.0.
+     */
+    @Volatile private var essaiCible = 0
 
     init {
         // Propre minuterie : la relance ne dépend plus seulement du chien de garde du service.
@@ -108,20 +120,55 @@ class PasserelleHa(
             if (ferme || ws != null) return
             val principale = url.trim().trimEnd('/')
             val repli = Confiance.repli(contexte, principale)
-            val adresse = if (surRepli && repli != null) repli else principale
+            val adresse = if (surRepli && repli != null) repli else cible(principale)
             if (pret.isDone) pret = CompletableFuture()
             etat = "connexion à $adresse"
-            Log.i(TAG, "Ouverture vers $adresse" + (if (adresse == repli) " (repli en clair)" else ""))
+            Log.i(TAG, "Ouverture vers $adresse" + (if (adresse == repli) " (repli en clair)" else "") +
+                (if (relance.nombreEchecs > 0) ", essai ${relance.nombreEchecs + 1}" else ""))
             try {
-                ws = Confiance.client(base, contexte, adresse)
-                    .newWebSocket(Confiance.requete(contexte, adresse), Ecouteur(adresse, adresse == repli, repli != null))
+                // Jeton et clé épinglée restent ceux de l'adresse enregistrée, quelle que soit la cible essayée.
+                ws = Confiance.client(base, contexte, adresse, principale).newWebSocket(
+                    Confiance.requete(contexte, adresse, identite = principale),
+                    Ecouteur(adresse, adresse == repli, repli != null && adresse == principale, principale),
+                )
             } catch (e: Exception) {
                 Log.w(TAG, "Ouverture impossible", e)
                 etat = "adresse invalide : $adresse"
                 ws = null
-                planifier(5000)
+                essaiCible++
+                planifier(relance.prochainDelai())
             }
         }
+    }
+
+    /**
+     * Cible de cet essai. Les autres chemins (dernière cible, noms d'hôte) ne servent qu'une fois la clé du serveur
+     * retenue : sans elle, un autre appareil qui répondrait sous ce nom pourrait se faire épingler à sa place.
+     */
+    private fun cible(principale: String): String {
+        if (Confiance.empreinte(contexte, principale) == null) return principale
+        val cibles = Decouverte.candidats(principale, Decouverte.hotes(hotes), Confiance.derniereCible(contexte, principale))
+        return Decouverte.cibleDe(cibles, essaiCible) ?: principale
+    }
+
+    /**
+     * Le réseau revient (Wi-Fi retrouvé après une coupure, 0.55.0) : essai immédiat, sans attendre la fin du délai.
+     * Une socket ouverte mais sans passerelle est annulée : elle a pu partir sur l'ancien réseau.
+     */
+    fun reseauRevenu() {
+        if (ferme) return
+        relance.remettreAZero()
+        val socket = ws
+        if (socket != null && !disponible) {
+            perdu(socket, "réseau revenu, nouvelle connexion", reessayerVite = true)
+            try {
+                socket.cancel()
+            } catch (_: Exception) {
+            }
+            prevenir()
+            return
+        }
+        ouvrir()
     }
 
     /** Attend la connexion et les capacités, au plus [ms] millisecondes. */
@@ -283,7 +330,10 @@ class PasserelleHa(
         ventMesureDispo = false
         airHistoriqueDispo = false
         routinesDispo = false
-        Log.w(TAG, "Connexion perdue : $raison" + (if (reessayerVite) " (nouvel essai immédiat)" else " (nouvel essai dans 5 s)") +
+        // Cible suivante au prochain essai si celle-ci n'a jamais répondu. Une connexion qui marchait et tombe
+        // (Home Assistant qui redémarre) est retentée sur la même cible, comme une relance immédiate.
+        if (!reessayerVite && !disponible) essaiCible++
+        Log.w(TAG, "Connexion perdue : $raison" + (if (reessayerVite) " (nouvel essai immédiat)" else " (nouvel essai bientôt)") +
             (if (surRepli) ", sur le repli en clair" else ""))
         val avant = disponible
         disponible = false
@@ -296,7 +346,7 @@ class PasserelleHa(
         for (p in attentesEtat.values) p.complete(null)
         attentesEtat.clear()
         // La relance d'abord : une erreur du rappel ne doit jamais la faire perdre.
-        planifier(if (reessayerVite) 300 else 5000)
+        planifier(if (reessayerVite) 300 else relance.prochainDelai())
         if (avant || !reessayerVite) prevenir()
     }
 
@@ -304,6 +354,8 @@ class PasserelleHa(
         private val adresse: String,
         private val repli: Boolean,
         private val repliPossible: Boolean,
+        /** Adresse enregistrée du serveur : jeton et clé retenus sont rangés dessous (0.55.0). */
+        private val identite: String,
     ) : WebSocketListener() {
 
         override fun onOpen(webSocket: WebSocket, response: Response) {
@@ -327,7 +379,7 @@ class PasserelleHa(
                 "capacites" -> {
                     // Empreinte annoncée par le serveur : elle doit être celle épinglée à la connexion.
                     val annoncee = j.optString("empreinte")
-                    val retenue = if (repli) null else Confiance.empreinte(contexte, adresse)
+                    val retenue = if (repli) null else Confiance.empreinte(contexte, identite)
                     if (annoncee.isNotEmpty() && retenue != null && annoncee != retenue) {
                         etat = "clé annoncée par le serveur différente de celle reçue : connexion coupée"
                         Log.w(TAG, "Clé annoncée différente de la clé épinglée pour $adresse : connexion coupée")
@@ -352,6 +404,12 @@ class PasserelleHa(
                         "appli ${ConfigMaison.NOM_ASSISTANT} sur HA trop ancienne (v${j.optString("version")}, 0.17.0 requise)"
                     }
                     capacitesRecues = true
+                    if (disponible) {
+                        // Serveur retrouvé : délai remis à zéro, et cette cible essayée d'abord la prochaine fois.
+                        relance.remettreAZero()
+                        essaiCible = 0
+                        if (!repli) Confiance.retenirCible(contexte, identite, adresse)
+                    }
                     Log.i(TAG, "Capacités reçues : version ${j.optString("version")}, disponible=$disponible, " +
                         "meteo_mer=$meteoMerDispo, vent_mesure=$ventMesureDispo, air_historique=$airHistoriqueDispo, routines=$routinesDispo, repli=$repli")
                     pret.complete(true)
@@ -392,7 +450,9 @@ class PasserelleHa(
         override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
             val cle = Confiance.cleChangee(t)
             if (cle != null) {
-                Etat.modifier { it.copy(alerteCle = cle.message ?: "La clé du serveur a changé") }
+                // Une autre cible (nom d'hôte, ancienne IP) qui présente une autre clé n'est pas ce serveur : cible
+                // suivante, sans alerte. L'alerte reste pour l'adresse enregistrée elle-même.
+                if (adresse == identite) Etat.modifier { it.copy(alerteCle = cle.message ?: "La clé du serveur a changé") }
                 perdu(webSocket, cle.message ?: "clé du serveur changée")
                 return
             }

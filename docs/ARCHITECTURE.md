@@ -95,6 +95,9 @@ construite en code, sans XML de mise en page.
 la tâche `copierReveil` copie `reveil/<mot>.onnx` et sa licence, et `SATELLITE_JETON` est lu dans
 `poc/.env` pour devenir `BuildConfig.JETON_DEFAUT`. Les adresses par défaut viennent de
 `reseau.android_serveur_pc` et `reseau.android_serveur_ha`. Si l'IP change, l'appli essaie aussi les noms d'hôte de `android_hotes_pc` et `android_hotes_ha` (voir `Decouverte.kt`).
+La passerelle Home Assistant du mode « Cet appareil » fait de même depuis la 0.55.0, une fois la clé du serveur
+retenue. Les essais suivent un délai croissant (1 s, 2 s, 4 s, 8 s, puis 15 s, `Relance.kt`) et le retour du réseau
+(`SurveillanceReseau.kt`) relance tout de suite, ce qui couvre la coupure de courant et le redémarrage de Home Assistant.
 
 ### Appli Home Assistant, `ha-app/`
 

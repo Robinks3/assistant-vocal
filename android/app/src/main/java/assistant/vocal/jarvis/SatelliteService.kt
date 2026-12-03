@@ -123,7 +123,6 @@ class SatelliteService : Service() {
         private const val ID_NOTIF_APPAIRAGE = 2
         private const val TAUX = 16000
         private const val BLOC = 1280
-        private const val DELAI_RECONNEXION_MS = 3000L
         private const val DELAI_JETON_REFUSE_MS = 15_000L
         private const val TAG = "JarvisSatellite"
 
@@ -270,6 +269,12 @@ class SatelliteService : Service() {
     private var derniereNotif = ""
 
     private val reconnexion = Runnable { connecter() }
+
+    /** Délai croissant entre deux essais vers le serveur (0.55.0), remis à zéro à chaque connexion réussie. */
+    private val relance = Relance()
+
+    /** Retour du réseau (0.55.0) : toutes les connexions sont retentées tout de suite. */
+    private var surveillanceReseau: SurveillanceReseau? = null
 
     /** Fil principal : vision (CameraX), chien de garde. */
     private val principal = Handler(Looper.getMainLooper())
@@ -584,6 +589,7 @@ class SatelliteService : Service() {
         dernierSonReelLe = dernierBlocLe
         threadCapture = Thread({ boucleCapture() }, "jarvis-capture").also { it.start() }
         reseau.post { connecter() }
+        surveillanceReseau = SurveillanceReseau(this) { reseau.post { reseauRevenu() } }.also { it.demarrer() }
         maison = Maison { passerelleMaison() }.also { it.demarrer() }
         changerVision(visionChoisie(this))
         principal.postDelayed(chienDeGarde, 15_000)
@@ -761,6 +767,8 @@ class SatelliteService : Service() {
         Etat.actionVisionRecharger = null
         Etat.surNouvelleCommande = null
         principal.removeCallbacks(chienDeGarde)
+        surveillanceReseau?.close()
+        surveillanceReseau = null
         vision?.close()
         vision = null
         maison?.close()
@@ -872,8 +880,8 @@ class SatelliteService : Service() {
             ws = Confiance.client(c, this, base, principale).newWebSocket(requete, Ecouteur(base, surRepli, repli != null, principale))
         } catch (e: Exception) {
             Log.w(TAG, "Ouverture du WebSocket impossible", e)
-            changer(connexion = "Échec de connexion, nouvel essai dans 3 s")
-            planifierReconnexion()
+            val delaiS = (planifierReconnexion() + 999) / 1000
+            changer(connexion = "Échec de connexion, nouvel essai dans $delaiS s")
         }
     }
 
@@ -1020,11 +1028,41 @@ class SatelliteService : Service() {
         }
     }
 
-    private fun planifierReconnexion() {
+    /** Planifie le prochain essai et rend son délai en millisecondes. */
+    private fun planifierReconnexion(): Long {
         reseau.removeCallbacks(reconnexion)
-        // Jeton refusé : réessayer toutes les 3 s ne sert à rien tant que l'appairage n'est pas refait.
-        val delai = if (Etat.courant.alerteJeton.isNotEmpty()) DELAI_JETON_REFUSE_MS else DELAI_RECONNEXION_MS
+        // Jeton refusé : réessayer souvent ne sert à rien tant que l'appairage n'est pas refait.
+        // Sinon 1 s, 2 s, 4 s, 8 s puis 15 s (0.55.0) : Home Assistant met parfois des minutes à revenir.
+        val delai = if (Etat.courant.alerteJeton.isNotEmpty()) DELAI_JETON_REFUSE_MS else relance.prochainDelai()
         if (actif) reseau.postDelayed(reconnexion, delai)
+        return delai
+    }
+
+    /**
+     * Le réseau revient (0.55.0) : Wi-Fi retrouvé après une coupure de courant ou un redémarrage du routeur. Toutes
+     * les connexions sont retentées tout de suite, sans attendre la fin de leur délai. Fil réseau.
+     */
+    private fun reseauRevenu() {
+        if (!actif) return
+        relance.remettreAZero()
+        val m = moteurLocal
+        if (m != null) {
+            m.passerelle.reseauRevenu()
+            m.transcriptionPc?.ouvrir()
+            publierModeLocal(m)
+        } else if (serveurChoisi(this) != "local" && !connecte) {
+            // Connexion en cours sur l'ancien réseau, ou attente du prochain essai : on repart de zéro.
+            Log.i(TAG, "Réseau revenu : reconnexion immédiate au serveur")
+            reseau.removeCallbacks(reconnexion)
+            val ancien = ws
+            ws = null // l'ancien socket est ignoré par l'écouteur, il ne relance rien
+            try {
+                ancien?.cancel()
+            } catch (_: Exception) {
+            }
+            connecter()
+        }
+        passerelleStation?.reseauRevenu()
     }
 
     /** Enregistre la cause d'un échec et fait passer la prochaine tentative à la cible suivante. */
@@ -1055,9 +1093,8 @@ class SatelliteService : Service() {
         reseau.removeCallbacks(envoiCerveauDiffere)
         ecouteServeur = false
         oublierConfirmations()
-        val delaiS = if (Etat.courant.alerteJeton.isNotEmpty()) DELAI_JETON_REFUSE_MS / 1000 else 3L
+        val delaiS = (planifierReconnexion() + 999) / 1000
         changer(connexion = "$raison, nouvel essai dans $delaiS s", assistant = "", lien = Etat.Lien.RECONNEXION)
-        planifierReconnexion()
     }
 
     /** Changement de serveur : coupe la connexion en cours et se reconnecte tout de suite. */
@@ -1139,6 +1176,7 @@ class SatelliteService : Service() {
             if (webSocket !== ws) return
             connecte = true
             essaiCible = 0
+            relance.remettreAZero()
             if (!repli) Confiance.retenirCible(this@SatelliteService, identite, adresse)
             Etat.modifier { it.copy(alerteCle = "", alerteJeton = "", dernierEchec = "") }
             changer(
