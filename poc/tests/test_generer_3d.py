@@ -141,12 +141,17 @@ PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 64
 JPEG = b"\xff\xd8\xff\xe0" + b"\x00" * 64
 
 
-def cuisson_factice(config, gros=False):
+def cuisson_factice(config, gros=False, lampes_cuites=None):
     """Une cuisson minimale : en-tête MV3D, deux images et le manifeste des cartes de lumière. [gros] : des PNG de 4 Mo,
     pour obtenir plusieurs morceaux."""
     d = config / "carte" / "realiste"
     d.mkdir(parents=True)
-    (d / "geometrie.bin").write_bytes(b"MV3D" + (1).to_bytes(4, "little") + (4).to_bytes(4, "little") + b"{}  " + b"\x01\x02" * 50)
+    lampes = [l["entite"] for l in json.loads((config / "carte" / "lampes.json").read_text(encoding="utf-8"))["lampes"]]
+    haut = json.loads((config / "carte" / "meubles.json").read_text(encoding="utf-8"))["hauteur_plafond"]
+    entete = json.dumps({"sommets": 0, "indices": 0, "lampes": lampes if lampes_cuites is None else lampes_cuites,
+                         "hauteur": haut}).encode("utf-8")
+    entete += b" " * (-len(entete) % 4)
+    (d / "geometrie.bin").write_bytes(b"MV3D" + (1).to_bytes(4, "little") + len(entete).to_bytes(4, "little") + entete + b"\x01\x02" * 50)
     (d / "albedo.jpg").write_bytes(JPEG)
     (d / "lumieres.png").write_bytes(PNG + (os.urandom(4_000_000) if gros else b""))
     (d / "lumieres.json").write_text(json.dumps({"tuile": 8, "colonnes": 2, "rangees": 1, "plage_rgbm": 8.0,
@@ -186,9 +191,9 @@ def test_r2_la_cuisson_est_rangee_en_morceaux_sous_le_garde_fou(copie):
     for nom, source in (("geometrie", "geometrie.bin"), ("albedo", "albedo.jpg"), ("lumieres", "lumieres.png")):
         texte = ""
         for rang, chemin in enumerate(desc["morceaux"][nom]):
-            m = re.fullmatch(r'window\.__realiste&&window\.__realiste\("(\w+)",(\d+),"([A-Za-z0-9+/=]*)"\);\n',
+            m = re.fullmatch(r'window\.__realiste&&window\.__realiste\("(\w+)",(\d+),"([A-Za-z0-9+/=]*)","([0-9a-f]{8})"\);\n',
                              (dossier / chemin).read_text(encoding="ascii"))
-            assert m and m.group(1) == nom and int(m.group(2)) == rang
+            assert m and m.group(1) == nom and int(m.group(2)) == rang and m.group(4) == desc["cuisson"]
             texte += m.group(3)
         assert base64.b64decode(texte) == (copie / "carte" / "realiste" / source).read_bytes()
 
@@ -243,6 +248,8 @@ def test_r6_la_page_a_ses_gardes_de_repli(copie):
     assert "Promise.race([chargerReel()" in html
     # la sécurité reste dans l'appli : la page ne change jamais un état elle-même quand le pont existe
     assert "pont.basculer(entite, voulu)" in html
+    for appel in ("fetch(", "XMLHttpRequest", "WebSocket", "import("):
+        assert appel not in html[html.index("rendu réaliste (0.10.0)"):], appel
 
 
 def test_r7_les_scripts_de_la_page_se_lisent(copie):
@@ -266,3 +273,20 @@ def test_r7_les_scripts_de_la_page_se_lisent(copie):
         fichiers.append(str(f))
     r = subprocess.run([node, str(verif), *fichiers], capture_output=True, text=True, timeout=60)
     assert r.returncode == 0, r.stderr
+
+
+def test_r8_cuisson_perimee_ou_manifeste_incomplet_est_ignore(copie):
+    """Plan modifié depuis la cuisson, ou manifeste incomplet ou illisible : repli sur les pavés avec un message."""
+    noms = [l["entite"] for l in json.loads((copie / "carte" / "lampes.json").read_text(encoding="utf-8"))["lampes"]]
+    d = cuisson_factice(copie, lampes_cuites=noms[:-1])
+    r = lancer(copie)
+    assert r.returncode == 0 and "ne correspond plus" in r.stderr and donnees_page(copie) is None
+    shutil.rmtree(d)
+    d = cuisson_factice(copie)
+    assert lancer(copie).returncode == 0 and donnees_page(copie)
+    (d / "lumieres.json").write_text(json.dumps({"tuile": 8}), encoding="utf-8")
+    r = lancer(copie)
+    assert r.returncode == 0 and "incomplet" in r.stderr and donnees_page(copie) is None
+    (d / "lumieres.json").write_text("pas du json", encoding="utf-8")
+    r = lancer(copie)
+    assert r.returncode == 0 and "illisible" in r.stderr and donnees_page(copie) is None

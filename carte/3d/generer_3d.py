@@ -15,7 +15,8 @@ Rendu réaliste (0.10.0) : si carte/realiste/ de la configuration contient une c
 ou .png, lumieres.png, lumieres.json, voir realiste/cuire_blender.py), les données sont rangées en morceaux de 3 Mo au
 plus, des petits fichiers .js à côté de la page (genere/android/maison3d/realiste/, aucun fichier ne dépasse le garde-fou
 de 5 Mo), et la page les charge au démarrage. Sans cuisson, ou si elle est incomplète, la page garde le rendu en
-pavés et le dossier realiste/ généré est supprimé.
+pavés et les morceaux .js générés d'avant sont supprimés. Une cuisson dont la liste de lampes ou la hauteur ne
+correspond plus à lampes.json et meubles.json (plan modifié sans recuisson) est ignorée de la même façon.
 
 Usage : python carte/3d/generer_3d.py
 """
@@ -261,10 +262,13 @@ def type_image(octets):
     return None
 
 
-def preparer_realiste(cuisson, sortie):
+MAX_LAMPES = 32  # nombre de lampes que la page sait cumuler (MAXL dans vue3d_modele.html)
+
+
+def preparer_realiste(cuisson, sortie, lampes=None, hauteur=None):
     """Range la cuisson réaliste de [cuisson] en morceaux .js dans [sortie] et renvoie ce que la page doit savoir,
     ou None (avec le dossier [sortie] vidé) quand il n'y a pas de cuisson complète. Chaque morceau appelle
-    window.__realiste(nom, rang, base64) : un chargement par balise script, sans réseau ni XMLHttpRequest, qui marche
+    window.__realiste(nom, rang, base64, cuisson) : un chargement par balise script, sans réseau ni XMLHttpRequest, qui marche
     depuis file:///android_asset/ (fetch n'y est pas permis)."""
     if sortie.is_dir():
         for ancien in sortie.glob("*.js"):
@@ -281,16 +285,33 @@ def preparer_realiste(cuisson, sortie):
     if not (cuisson / "lumieres.json").is_file() or lus["geometrie"][:4] != b"MV3D":
         print("rendu réaliste ignoré : lumieres.json absent ou geometrie.bin illisible", file=sys.stderr)
         return None
+    try:
+        manifeste = json.loads((cuisson / "lumieres.json").read_text(encoding="utf-8"))
+        assert all(k in manifeste for k in ("tuile", "colonnes", "rangees", "plage_rgbm", "cartes"))
+        assert all("nom" in c and "tuile" in c and "echelle" in c for c in manifeste["cartes"])
+        longueur = int.from_bytes(lus["geometrie"][8:12], "little")
+        entete = json.loads(lus["geometrie"][12:12 + longueur].decode("utf-8"))
+    except (ValueError, AssertionError, KeyError, UnicodeDecodeError):
+        print("rendu réaliste ignoré : lumieres.json ou l'en-tête de geometrie.bin illisible ou incomplet", file=sys.stderr)
+        return None
+    if lampes is not None:
+        if len(lampes) > MAX_LAMPES:
+            print(f"rendu réaliste ignoré : {len(lampes)} lampes, la page en cumule {MAX_LAMPES} au plus", file=sys.stderr)
+            return None
+        if entete.get("lampes") != lampes or (hauteur is not None and abs(entete.get("hauteur", -1) - hauteur) > 0.01):
+            print("rendu réaliste ignoré : la cuisson ne correspond plus à lampes.json ou à la hauteur du plafond "
+                  "(plan modifié depuis la cuisson), la refaire avec realiste/cuire_blender.py", file=sys.stderr)
+            return None
     types = {n: type_image(lus[n]) for n in ("albedo", "lumieres")}
     if None in types.values():
         print("rendu réaliste ignoré : image de cuisson inconnue (PNG ou JPEG attendu)", file=sys.stderr)
         return None
-    manifeste = json.loads((cuisson / "lumieres.json").read_text(encoding="utf-8"))
     empreinte = hashlib.sha256()
     for nom in sorted(lus):
         empreinte.update(lus[nom])
     empreinte.update(json.dumps(manifeste, sort_keys=True).encode("utf-8"))
     sortie.mkdir(parents=True, exist_ok=True)
+    cle = empreinte.hexdigest()[:8]
     morceaux = {}
     for nom, octets in lus.items():
         texte = base64.b64encode(octets).decode("ascii")
@@ -298,9 +319,9 @@ def preparer_realiste(cuisson, sortie):
         for rang, debut in enumerate(range(0, len(texte), MORCEAU)):
             fichier = f"{nom}.{rang}.js"
             (sortie / fichier).write_text(
-                f'window.__realiste&&window.__realiste("{nom}",{rang},"{texte[debut:debut + MORCEAU]}");\n', encoding="ascii")
+                f'window.__realiste&&window.__realiste("{nom}",{rang},"{texte[debut:debut + MORCEAU]}","{cle}");\n', encoding="ascii")
             morceaux[nom].append(f"{sortie.name}/{fichier}")
-    return {"cuisson": empreinte.hexdigest()[:8], "lumieres": manifeste, "morceaux": morceaux, "types": types,
+    return {"cuisson": cle, "lumieres": manifeste, "morceaux": morceaux, "types": types,
             "octets": {n: len(o) for n, o in lus.items()}}
 
 
@@ -343,7 +364,7 @@ def main():
         "emprise": pieces["repere"]["emprise"],
     }
     PAGE.parent.mkdir(parents=True, exist_ok=True)
-    realiste = preparer_realiste(REALISTE, PAGE.parent / "realiste")
+    realiste = preparer_realiste(REALISTE, PAGE.parent / "realiste", [l["entite"] for l in lampes["lampes"]], h)
     if realiste:
         scene["realiste"] = realiste
     page = assembler_page(scene, version, pieces["date"])

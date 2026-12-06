@@ -377,7 +377,7 @@ for (const l of DONNEES.lampes) {
   zone.position.copy(pos); zone.userData.entite = l.entite; groupe.add(zone); cibles.push(zone);
   scene.add(groupe);
   lampes.set(l.entite, { def: l, groupe, supports, ampoule, halo, flaque, neutre, onde, onde2, implo, lumiere, tailleHalo, rayonFlaque,
-    on: false, niveau: 1, couleur: BLANC_CHAUD.clone(), couleurHA: false, index: lampes.size, v: 0, depart: 0, de: 0, vers: 0, t0: 0, duree: 1, onde0: -1,
+    on: false, niveau: 1, couleur: BLANC_CHAUD.clone(), couleurHA: false, index: DONNEES.lampes.indexOf(l), v: 0, depart: 0, de: 0, vers: 0, t0: 0, duree: 1, onde0: -1,
     // étendue de la lumière (0,15 éteinte, 1 allumée), éclat de l'allumage, seconde onde, onde qui se
     // referme, braise de l'ampoule après l'extinction, pulsation d'un réglage, chorégraphie d'une action
     e: 0.15, e0: 0.15, eclat: 0.35, onde1: -1, implo0: -1, braise: 0, braise0: -1, pouls0: -1, choreo: null });
@@ -561,10 +561,10 @@ function teintes(t) {
   };
   const dessus = f(new T.Color(TEINTES.murDessus)), face = f(new T.Color(TEINTES.murFace));
   const murTeinte = (n, ny) => ny > 0.5 ? dessus : face;
-  colorer(murs, murTeinte); colorer(linteaux, murTeinte);
+  if (!REEL.actif) { colorer(murs, murTeinte); colorer(linteaux, murTeinte); }
   const sombre = f(new T.Color(TEINTES.meubleSombre)), clair = f(new T.Color(TEINTES.meubleClair)), c = new T.Color();
   const reels = DONNEES.meubles.map(m => f(new T.Color(m.couleur)));
-  colorer(meubles, (n, ny) => TEINTES.meublesReels ? reels[n] : c.copy(sombre).lerp(clair, clartes[n]));
+  if (!REEL.actif) colorer(meubles, (n, ny) => TEINTES.meublesReels ? reels[n] : c.copy(sombre).lerp(clair, clartes[n]));
   for (const m of MATS_SOL) f(m.color.set(TEINTES["sol_" + m.userData.type] || TEINTES.sol));
   MAT_SUPPORT.color.set(TEINTES.support);
   AMPOULE.set(TEINTES.ampoule); BRAISE.set(TEINTES.braise); BLEU_ORBE.set(TEINTES.flux);
@@ -1350,14 +1350,21 @@ if (params.get("panneau") === "0" || window.Maison3dAndroid || INTEGRE) panneau.
 // tests), dans le client web (CSP sans fichier voisin) ou avec ?realiste=0, rien de tout cela n'existe et la page
 // garde son rendu en pavés. Les données arrivent par des balises script voisines de la page (realiste/*.js, des
 // morceaux base64 de 3 Mo au plus), seul moyen sûr depuis file:///android_asset/.
-const MAXL = 16, MAXS = 4;
+const MAXL = 32, MAXS = 4;
 // à mettre au point avec les planches : part de l'ambiance de nuit (ciel par les fenêtres), du jour, expositions
 const REEL_AMBIANCE_NUIT = 30, REEL_AMBIANCE_JOUR = 0.6, REEL_EXPO_NUIT = 0.9, REEL_EXPO_JOUR = 3.0;
 const REEL_PUISSANCE = { suspension: 2.0, plafonnier: 1.4, lampe: 0.6 };
+// tout autre type de lampe est une lampe à poser, comme dans le rendu en pavés et dans la cuisson
+const reelPuissance = lp => REEL_PUISSANCE[lp.def.type] ?? REEL_PUISSANCE.lampe;
 const REEL_COUPE_TEINTE = "#38B6FF";
 const ERREUR_SHADER = { v: null };
-rendu.debug.onShaderError = (gl, programme, vs, fs) => { ERREUR_SHADER.v = (gl.getProgramInfoLog(programme) || "").slice(0, 200) || "inconnue"; };
-window.__realiste = (nom, rang, texte) => { ((REEL.recu ||= {})[nom] ||= [])[rang] = texte; };
+// poser ce gestionnaire coupe le console.error de three.js : on journalise nous-mêmes, détail des shaders compris
+rendu.debug.onShaderError = (gl, programme, vs, fs) => {
+  const detail = [gl.getProgramInfoLog(programme), vs && gl.getShaderInfoLog(vs), fs && gl.getShaderInfoLog(fs)].filter(Boolean).join(" | ");
+  ERREUR_SHADER.v = detail.slice(0, 300) || "inconnue";
+  console.error("[vue3d] shader refusé :", detail.slice(0, 1500));
+};
+window.__realiste = (nom, rang, texte, cuisson) => { ((REEL.recu ||= {})[nom] ||= [])[rang] = { texte, cuisson }; };
 function reelOctets(texte) {
   const s = atob(texte), u = new Uint8Array(s.length);
   for (let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i);
@@ -1494,8 +1501,14 @@ async function chargerReel() {
     await Promise.all(Object.values(R.morceaux).flat().map(reelScript));
     const lire = nom => {
       const m = REEL.recu[nom];
-      if (!m || m.length !== R.morceaux[nom].length || m.some(x => typeof x !== "string")) throw new Error("morceaux manquants : " + nom);
-      return reelOctets(m.join(""));
+      const n = R.morceaux[nom].length;
+      if (!m || m.length !== n) throw new Error("morceaux manquants : " + nom);
+      let texte = "";
+      for (let i = 0; i < n; i++) {
+        if (!m[i] || typeof m[i].texte !== "string" || m[i].cuisson !== R.cuisson) throw new Error("morceau absent ou d'une autre cuisson : " + nom + " " + i);
+        texte += m[i].texte;
+      }
+      return reelOctets(texte);
     };
     const geo = reelGeometrie(lire("geometrie"));
     const [alb, lum] = await Promise.all([
@@ -1504,6 +1517,8 @@ async function chargerReel() {
     ]);
     // les chaînes base64 (une dizaine de Mo de tas) ne servent plus
     REEL.recu = null;
+    // la page a déjà dit qu'elle était prête avec les pavés : on ne change plus la scène sous les yeux de l'utilisateur
+    if (REEL.abandon) throw new Error("délai de chargement dépassé");
     const L = R.lumieres;
     const ta = new T.Texture(alb);
     ta.colorSpace = T.SRGBColorSpace; ta.flipY = false; ta.anisotropy = Math.min(4, rendu.capabilities.getMaxAnisotropy());
@@ -1555,20 +1570,33 @@ async function chargerReel() {
       sigAmb: "", sigLamp: "", accumulations: { ambiance: 0, lampes: 0 }, cuisson: R.cuisson, sommets: geo.sommets, triangles: geo.triangles,
       chargement_ms: 0 });
     // la scène : l'appartement cuit remplace les pavés, les lampes perdent leurs supports et leur tache au sol
-    scene.remove(murs, linteaux, meubles, ...SOLS);
+    // les pavés restent dans `solides` (le toucher vise ce qui est dessiné, murs coupés compris : le lancer de rayon
+    // ignore `visible`), mais ne sont plus dessinés
+    const caches = [murs, linteaux, meubles, ...SOLS];
+    caches.forEach(m => { m.visible = false; });
     scene.add(maison);
-    solides.length = 0; solides.push(maison);
     for (const lp of lampes.values()) {
-      lp.supports.forEach(m => lp.groupe.remove(m));
+      lp.supports.forEach(m => { m.visible = false; });
       lp.tuile = tuileDe(lp.def.entite);
       lp.tailleHalo = lp.def.type === "lampe" ? 0.55 : 0.75;
     }
     REEL.actif = true;
     finale.uniforms.uCoupe.value = hauteurMurs;
     lampes.forEach(appliquer);
-    // premier rendu : cumuls faits et shaders compilés avant que l'appli ne montre la vue
+    // premier rendu à l'écran : cumuls faits, variante écran du shader compilée et vérifiée avant que l'appli ne montre
+    // la vue (la WebView reste invisible jusque-là) ; un refus défait tout et ramène aux pavés
     majReel();
-    rendu.compile(scene, camera);
+    ERREUR_SHADER.v = null;
+    rendu.render(scene, camera);
+    if (ERREUR_SHADER.v) {
+      REEL.actif = false;
+      caches.forEach(m => { m.visible = true; });
+      linteaux.visible = hauteurMurs >= DONNEES.hauteur - 0.01;
+      scene.remove(maison);
+      for (const lp of lampes.values()) { lp.supports.forEach(m => { m.visible = true; }); lp.tailleHalo = lp.def.type === "lampe" ? 0.9 : 1.4; }
+      lampes.forEach(appliquer);
+      throw new Error("shader refusé à l'écran : " + ERREUR_SHADER.v);
+    }
     REEL.chargement_ms = Math.round(performance.now() - t0);
     demander();
     return true;
@@ -1588,13 +1616,15 @@ function appliquerReel(lp, c, v) {
   lp.halo.visible = !vueEntiere && lp.halo.material.opacity > 0.002;
   // couleur envoyée à la cuisson : en lumière linéaire (les couleurs de Home Assistant sont en sRGB)
   const k = lp.cReel || (lp.cReel = new T.Color());
-  k.copy(c); if (lp.couleurHA && !desature) k.convertSRGBToLinear();
+  k.copy(lp.couleur); if (lp.couleurHA) k.convertSRGBToLinear();
+  if (desature) { const g = 0.6 * (0.2126 * k.r + 0.7152 * k.g + 0.0722 * k.b); k.setRGB(g, g, g); }
   // la luminosité perçue suit à peu près le carré de la consigne de HA : 50 % donne un quart de la lumière
   lp.vReel = v <= 1 ? v * v : 1 + (v - 1) * 0.8;
 }
 // ambiance et lampes pour l'image qui va être dessinée : n'accumule dans les cibles que si quelque chose a changé
 const reelLum = c => 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
-const reelCle = a => a.map(x => x.toFixed(4)).join(",");
+// précision relative : les échelles cuites peuvent être très petites (1e-5), un arrondi absolu masquerait un changement
+const reelCle = a => a.map(x => x.toPrecision(6)).join(",");
 function majReel() {
   const R = REEL, F = R.finale.uniforms;
   // jour : l'intensité de l'appli (1 le jour, 0,1 à 0,25 la nuit) ou le mode jour du panneau
@@ -1617,7 +1647,7 @@ function majReel() {
   let k = 0;
   for (const lp of lampes.values()) {
     if (!lp.tuile || !(lp.vReel > 0.001) || k >= MAXL) continue;
-    const f = lp.tuile.echelle * REEL_PUISSANCE[lp.def.type] * lp.vReel, c = lp.cReel;
+    const f = lp.tuile.echelle * reelPuissance(lp) * lp.vReel, c = lp.cReel;
     u.uLT.value[k].copy(lp.tuile.pos);
     u.uLC.value[k].set(c.r * f, c.g * f, c.b * f);
     F.uLI.value[k] = lp.index;
@@ -1633,7 +1663,7 @@ function majReel() {
   fortes.sort((a, b) => b.force - a.force);
   F.uNS.value = Math.min(MAXS, fortes.length);
   for (let i = 0; i < F.uNS.value; i++) {
-    const { lp } = fortes[i], c = lp.cReel, f = lp.tuile.echelle * REEL_PUISSANCE[lp.def.type] * lp.vReel;
+    const { lp } = fortes[i], c = lp.cReel, f = lp.tuile.echelle * reelPuissance(lp) * lp.vReel;
     F.uST.value[i].copy(lp.tuile.pos); F.uSC.value[i].set(c.r * f, c.g * f, c.b * f); F.uSP.value[i].copy(lp.halo.position);
   }
 }
@@ -2277,7 +2307,7 @@ if (params.get("allumer")) poser(Object.fromEntries(params.get("allumer").split(
 if (params.get("fondu") === "1") document.body.classList.add("fondu");
 // l'appli peut maintenant envoyer les états initiaux, une fois le rendu réaliste en place (ou abandonné, dans ce cas
 // la page garde le rendu en pavés) : la WebView reste invisible jusque-là
-Promise.race([chargerReel(), new Promise(ok => setTimeout(() => ok(false), 20000))]).then(() => {
+Promise.race([chargerReel(), new Promise(ok => setTimeout(() => { REEL.abandon = true; ok(false); }, 20000))]).then(() => {
   if (window.Maison3dAndroid && window.Maison3dAndroid.pret) window.Maison3dAndroid.pret(DONNEES.version);
   else versHote({ type: "pret", version: DONNEES.version });
 });
