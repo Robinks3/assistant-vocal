@@ -4,6 +4,13 @@ Journal du serveur (`poc/`) et de l'appli Home Assistant (`ha-app/`). L'appli An
 `android/VERSION.md`. La version s'affiche au démarrage du serveur et dans les capacités annoncées aux
 satellites.
 
+## Dépôt (2026-12-06), vue 3D réaliste dans la page en service, sans changement de version du serveur
+
+`carte/3d/generer_3d.py` range la cuisson de `carte/realiste/` de la configuration en morceaux `.js` de 3 Mo au plus
+(`genere/android/maison3d/realiste/`) et `vue3d_modele.html` la charge, avec repli sur les pavés sans cuisson, dans
+le client web, avec `?realiste=0` ou si le GPU refuse. Appli Android 0.56.0 (voir `android/VERSION.md`), serveur
+inchangé. Tests : `test_generer_3d.py` (rangement, repli, nettoyage, sortie identique, scripts lisibles par node).
+
 ## Dépôt (2026-12-06), prototype de la vue 3D réaliste 0.2.0, sans changement de version du serveur
 
 Phase de design, rien n'est branché dans l'appli ni dans le client web. Dossier `carte/3d/realiste/` :

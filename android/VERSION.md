@@ -6,6 +6,24 @@ téléphones. La version et la date de compilation s'affichent dans la couche de
 tablette (un toucher dans le noir), dans l'en-tête des réglages, en pied de l'écran du téléphone et dans la
 notification du service.
 
+## 0.56.0 (2026-12-06), vue 3D réaliste
+
+Mineure (versionCode 97). La vue 3D de l'accueil et de l'écran Maison affiche l'appartement cuit par Cycles (vraies
+matières, lumière de chaque lampe cuite à part) au lieu des pavés, et le comportement de la vue ne change pas : lampes
+et couleurs de Home Assistant, vols de caméra des actions, rotation et balancement, régimes, maison en grand,
+mesures, télé et enceintes, pont `Maison3dAndroid`.
+- La page (`vue3d.html`, version de `meubles.json`) charge au démarrage les morceaux de données rangés à côté d'elle
+  dans les assets (`maison3d/realiste/*.js`, 3 Mo au plus chacun) et reste invisible jusqu'à `pret()`. Sans ces
+  données, ou si le GPU refuse un shader ou les cibles de rendu flottantes, elle garde le rendu en pavés.
+- Les cartes de lumière des lampes allumées sont cumulées dans deux cibles de rendu de 512 px refaites seulement
+  quand un état change : le coût d'une image ne dépend plus du nombre de lampes allumées. Cadences de repos 12 et
+  d'action 30 inchangées. Les copies décodées des textures sont libérées une fois montées sur le GPU, les chaînes
+  base64 aussi.
+- Une ligne de mesure `[vue3d] {...}` par minute dans logcat (images par seconde, temps de dessin, cumuls faits,
+  mémoire) : `adb logcat -s chromium | findstr vue3d`.
+- `build.gradle.kts` refuse une page qui annonce un morceau de données absent des assets.
+- Client web : inchangé (la CSP de l'iframe n'admet aucun fichier voisin), il garde le rendu en pavés.
+
 ## 0.55.0 (2026-12-03), reconnexion seule après une coupure
 
 Mineure (versionCode 96). Après une coupure de courant, un redémarrage de Home Assistant ou une perte du Wi-Fi,
