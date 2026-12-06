@@ -116,6 +116,8 @@ const params = new URLSearchParams(location.search);
 // Page montée dans l'iframe isolée du client web (sandbox sans allow-same-origin) : elle ne parle alors qu'à la page
 // qui la contient, par postMessage (voir « pont postMessage » plus bas), et n'appelle jamais le serveur elle-même.
 const INTEGRE = window.parent !== window && !window.Maison3dAndroid;
+// rendu réaliste (0.10.0, voir plus bas) : tant qu'il n'est pas chargé, la page est celle des pavés
+const REEL = { actif: false, erreur: null, recu: null, chargement_ms: 0 };
 
 // ---------- teintes ----------
 // Teintes de la scène (0.4.1). L'appli envoie sa palette (Palette.kt) par vue3d.teintes dès le
@@ -279,12 +281,13 @@ let hauteurMurs = 1.1;
 function reglerMurs(h) {
   hauteurMurs = h;
   murs.scale.y = h / DONNEES.hauteur;
-  linteaux.visible = h >= DONNEES.hauteur - 0.01;
+  linteaux.visible = !REEL.actif && h >= DONNEES.hauteur - 0.01;
+  if (REEL.actif) REEL.finale.uniforms.uCoupe.value = h;
   demander();
 }
 
 // un matériau de sol par pièce : le jeu « couleur » teinte les sols selon le type de pièce
-const MATS_SOL = [];
+const MATS_SOL = [], SOLS = [];
 for (const p of DONNEES.pieces) {
   const forme = new T.Shape(p.polygone.map(([x, y]) => new T.Vector2(x - CX, y - CY)));
   const g = new T.ShapeGeometry(forme); g.rotateX(-Math.PI / 2);
@@ -293,7 +296,7 @@ for (const p of DONNEES.pieces) {
   const sol = new T.Mesh(g, mat);
   sol.position.y = 0.001;
   scene.add(sol);
-  solides.push(sol);
+  solides.push(sol); SOLS.push(sol);
   const xs = p.polygone.map(q => q[0]), ys = p.polygone.map(q => q[1]);
   let ax = 0, ay = 0, aa = 0;   // centre de gravité
   p.polygone.forEach(([x1, y1], i) => {
@@ -335,17 +338,17 @@ for (const l of DONNEES.lampes) {
   const [x, y, z] = l.xyz, pos = V(x, y, z), groupe = new T.Group();
   const ampoule = new T.Mesh(new T.SphereGeometry(0.055, 16, 12), new T.MeshBasicMaterial({ color: AMPOULE }));
   ampoule.position.copy(pos); groupe.add(ampoule);
-  const matSupport = MAT_SUPPORT;
+  const matSupport = MAT_SUPPORT, supports = [];
   if (l.type === "suspension") {
     const abat = new T.Mesh(new T.CylinderGeometry(0.09, 0.2, 0.2, 20, 1, true), matSupport);
-    abat.position.copy(pos).add(new T.Vector3(0, 0.06, 0)); groupe.add(abat);
+    abat.position.copy(pos).add(new T.Vector3(0, 0.06, 0)); groupe.add(abat); supports.push(abat);
     const fil = new T.Mesh(new T.CylinderGeometry(0.006, 0.006, DONNEES.hauteur - z), matSupport);
-    fil.position.copy(pos).add(new T.Vector3(0, (DONNEES.hauteur - z) / 2, 0)); groupe.add(fil);
+    fil.position.copy(pos).add(new T.Vector3(0, (DONNEES.hauteur - z) / 2, 0)); groupe.add(fil); supports.push(fil);
   } else if (l.type === "plafonnier") {
     // plus de disque : au-dessus des murs bas, il flottait dans le vide (revue de design du 22/10)
   } else {
     const pied = new T.Mesh(new T.CylinderGeometry(0.02, 0.05, 0.28, 12), matSupport);
-    pied.position.copy(pos).add(new T.Vector3(0, -0.19, 0)); groupe.add(pied);
+    pied.position.copy(pos).add(new T.Vector3(0, -0.19, 0)); groupe.add(pied); supports.push(pied);
   }
   const halo = new T.Sprite(new T.SpriteMaterial({ map: HALO, color: BLANC_CHAUD, blending: T.AdditiveBlending,
     transparent: true, depthWrite: false, opacity: 0 }));
@@ -373,8 +376,8 @@ for (const l of DONNEES.lampes) {
   const zone = new T.Mesh(new T.SphereGeometry(0.3, 8, 6), new T.MeshBasicMaterial({ visible: false }));
   zone.position.copy(pos); zone.userData.entite = l.entite; groupe.add(zone); cibles.push(zone);
   scene.add(groupe);
-  lampes.set(l.entite, { def: l, ampoule, halo, flaque, neutre, onde, onde2, implo, lumiere, tailleHalo, rayonFlaque,
-    on: false, niveau: 1, couleur: BLANC_CHAUD.clone(), couleurHA: false, v: 0, depart: 0, de: 0, vers: 0, t0: 0, duree: 1, onde0: -1,
+  lampes.set(l.entite, { def: l, groupe, supports, ampoule, halo, flaque, neutre, onde, onde2, implo, lumiere, tailleHalo, rayonFlaque,
+    on: false, niveau: 1, couleur: BLANC_CHAUD.clone(), couleurHA: false, index: lampes.size, v: 0, depart: 0, de: 0, vers: 0, t0: 0, duree: 1, onde0: -1,
     // étendue de la lumière (0,15 éteinte, 1 allumée), éclat de l'allumage, seconde onde, onde qui se
     // referme, braise de l'ampoule après l'extinction, pulsation d'un réglage, chorégraphie d'une action
     e: 0.15, e0: 0.15, eclat: 0.35, onde1: -1, implo0: -1, braise: 0, braise0: -1, pouls0: -1, choreo: null });
@@ -528,6 +531,7 @@ function appliquer(lp) {
   lp.neutre.visible = !vueEntiere && lp.neutre.material.opacity > 0.002;
   // sans son disque, l'ampoule éteinte d'un plafonnier flotterait seule au-dessus des murs bas
   if (lp.def.type === "plafonnier") lp.ampoule.visible = m > 0.002 || b > 0.002;
+  if (REEL.actif) appliquerReel(lp, c, v);
 }
 
 // Teintes de la palette de l'appli (0.4.1), appliquées à toute la scène. Depuis la 0.5.0 : clé « jeu »
@@ -1108,6 +1112,8 @@ function attenuer(opacite, duree) {
 // Page faite pour tourner en continu sur l'accueil (0.4.1) : cadence plafonnée (cadenceAction pendant une
 // animation, tour.ips au repos), pause qui coupe tout requestAnimationFrame (vue3d.pause).
 let cadenceAction = 30;
+// statistiques de rendu (statistiques()) : nombre d'images, temps CPU de dessin, horloge des 240 dernières
+const STAT = { images: 0, cpu: 0, temps: new Float64Array(240), debut: performance.now() };
 let attendu = false, enPause = false, derniereImage = 0, rapide = false;
 function demander() { if (!attendu && !enPause) { attendu = true; requestAnimationFrame(image); } }
 const douxDouble = u => u < 0.5 ? 4 * u * u * u : 1 - Math.pow(2 - 2 * u, 3) / 2;
@@ -1230,7 +1236,10 @@ function image(t) {
   // les particules gardent une taille lisible quand la caméra reste loin (plusieurs pièces)
   nuage.material.size = 0.24 * Math.max(1, cam.r / 9);
   nuage.visible = particules.some(p => p);
+  if (REEL.actif) majReel();
+  const debutRendu = performance.now();
   rendu.render(scene, camera);
+  STAT.images++; STAT.cpu += performance.now() - debutRendu; STAT.temps[STAT.images % STAT.temps.length] = t;
   if (dessinerGrand(t)) encore = true;
   rapide = encore;
   if (encore) demander();
@@ -1330,6 +1339,316 @@ document.getElementById("b-murs").onclick = ev => {
 };
 const panneau = document.getElementById("panneau");
 if (params.get("panneau") === "0" || window.Maison3dAndroid || INTEGRE) panneau.classList.add("cache");
+
+// ---------- rendu réaliste (0.10.0) ----------
+// Quand la configuration porte une cuisson (carte/realiste/ : géométrie, albédo, cartes de lumière cuites par Cycles,
+// voir realiste/cuire_blender.py), la page remplace les pavés par l'appartement cuit. Chaque lampe a sa carte de
+// lumière, la lumière reçue en un point est la somme des cartes allumées x leur couleur x leur luminosité, ce qui est
+// exact (le transport de lumière est linéaire par canal). Cette somme est faite hors de l'image, dans deux cibles
+// de rendu de la taille d'une carte (ambiance du jour ou de la nuit, lampes), et refaite seulement quand un état
+// change : le coût par pixel de l'image ne dépend plus du nombre de lampes allumées. Sans cuisson (config-exemple/,
+// tests), dans le client web (CSP sans fichier voisin) ou avec ?realiste=0, rien de tout cela n'existe et la page
+// garde son rendu en pavés. Les données arrivent par des balises script voisines de la page (realiste/*.js, des
+// morceaux base64 de 3 Mo au plus), seul moyen sûr depuis file:///android_asset/.
+const MAXL = 16, MAXS = 4;
+// à mettre au point avec les planches : part de l'ambiance de nuit (ciel par les fenêtres), du jour, expositions
+const REEL_AMBIANCE_NUIT = 30, REEL_AMBIANCE_JOUR = 0.6, REEL_EXPO_NUIT = 0.9, REEL_EXPO_JOUR = 3.0;
+const REEL_PUISSANCE = { suspension: 2.0, plafonnier: 1.4, lampe: 0.6 };
+const REEL_COUPE_TEINTE = "#38B6FF";
+const ERREUR_SHADER = { v: null };
+rendu.debug.onShaderError = (gl, programme, vs, fs) => { ERREUR_SHADER.v = (gl.getProgramInfoLog(programme) || "").slice(0, 200) || "inconnue"; };
+window.__realiste = (nom, rang, texte) => { ((REEL.recu ||= {})[nom] ||= [])[rang] = texte; };
+function reelOctets(texte) {
+  const s = atob(texte), u = new Uint8Array(s.length);
+  for (let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i);
+  return u;
+}
+function reelScript(url) {
+  return new Promise((ok, ko) => {
+    const s = document.createElement("script");
+    s.onload = () => { s.remove(); ok(); };
+    s.onerror = () => { s.remove(); ko(new Error("introuvable : " + url)); };
+    s.src = url; document.head.appendChild(s);
+  });
+}
+// geometrie.bin : en-tête MV3D, JSON, positions u16 x3 (dans la boîte), normales i8 x4, UV u16 x2, genre et objet u8 x2,
+// indices u32 (les traits du plan bleu qui suivent ne servent pas ici)
+function reelGeometrie(u8) {
+  if (u8[0] !== 77 || u8[1] !== 86 || u8[2] !== 51 || u8[3] !== 68) throw new Error("geometrie.bin illisible");
+  const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength), lj = dv.getUint32(8, true);
+  const ent = JSON.parse(new TextDecoder().decode(u8.subarray(12, 12 + lj)));
+  let p = u8.byteOffset + 12 + lj;
+  const n = ent.sommets;
+  const tranche = (Type, nb, taille) => { const a = new Type(u8.buffer.slice(p, p + nb * taille)); p += nb * taille; return a; };
+  const q = tranche(Uint16Array, n * 3, 2), nq = tranche(Int8Array, n * 4, 1), uvq = tranche(Uint16Array, n * 2, 2);
+  const go = tranche(Uint8Array, n * 2, 1), idx = tranche(Uint32Array, ent.indices, 4);
+  const [mini, maxi] = ent.boite, ext = [0, 1, 2].map(i => maxi[i] - mini[i]);
+  const position = new Float32Array(n * 3), normale = new Float32Array(n * 3), uv = new Float32Array(n * 2), genre = new Float32Array(n * 2);
+  for (let i = 0; i < n; i++) {
+    const x = mini[0] + q[i * 3] / 65535 * ext[0], y = mini[1] + q[i * 3 + 1] / 65535 * ext[1], z = mini[2] + q[i * 3 + 2] / 65535 * ext[2];
+    position[i * 3] = x - CX; position[i * 3 + 1] = z; position[i * 3 + 2] = -(y - CY);
+    normale[i * 3] = nq[i * 4] / 127; normale[i * 3 + 1] = nq[i * 4 + 2] / 127; normale[i * 3 + 2] = -nq[i * 4 + 1] / 127;
+    uv[i * 2] = uvq[i * 2] / 65535; uv[i * 2 + 1] = uvq[i * 2 + 1] / 65535;
+    genre[i * 2] = go[i * 2]; genre[i * 2 + 1] = go[i * 2 + 1];
+  }
+  const g = new T.BufferGeometry();
+  g.setAttribute("position", new T.BufferAttribute(position, 3));
+  g.setAttribute("normal", new T.BufferAttribute(normale, 3));
+  g.setAttribute("uv", new T.BufferAttribute(uv, 2));
+  g.setAttribute("genre", new T.BufferAttribute(genre, 2));
+  g.setIndex(new T.BufferAttribute(idx, 1));
+  g.computeBoundingSphere();
+  return { g, hauteur: ent.hauteur || DONNEES.hauteur, sommets: n, triangles: ent.indices / 3 };
+}
+// les cartes de lumière sont en RGBM (l'alpha porte l'échelle) : jamais prémultipliées ni converties au décodage
+async function reelImage(octets, type, opts) {
+  return createImageBitmap(new Blob([octets], { type }), { imageOrientation: "flipY", ...opts });
+}
+const REEL_CUMUL_VS = `varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }`;
+const REEL_CARTE = `
+  uniform sampler2D tLum; uniform vec2 uPlanche; uniform float uR; varying vec2 vUv;
+  vec3 carte(vec2 tuile) { vec4 t = texture2D(tLum, (vUv + tuile) / uPlanche); return t.rgb * (t.a * uR); }`;
+// ambiance : carte de base de la nuit et du jour
+const REEL_FS_AMBIANCE = REEL_CARTE + `
+  uniform vec2 uTN, uTJ; uniform float uAN, uAJ;
+  void main() { gl_FragColor = vec4(carte(uTN) * uAN + carte(uTJ) * uAJ, 1.0); }`;
+// lampes allumées : somme des cartes x couleur x luminosité
+const REEL_FS_LAMPES = `#define MAXL ${MAXL}` + REEL_CARTE + `
+  uniform int uN; uniform vec2 uLT[MAXL]; uniform vec3 uLC[MAXL];
+  void main() {
+    vec3 s = vec3(0.0);
+    for (int i = 0; i < MAXL; i++) { if (i >= uN) break; s += carte(uLT[i]) * uLC[i]; }
+    gl_FragColor = vec4(s, 1.0);
+  }`;
+// Dessin de l'appartement. C'est le seul endroit qui connaît les matières : albédo x lumière reçue, reflet des lampes
+// sur le dessus des surfaces (les MAXS lampes les plus fortes), lueur des diffuseurs, coupe des murs à la hauteur choisie
+// et liseré lumineux sur leur tranche, tons AgX faits ici (le moteur reste sans courbe de tons pour le reste de la scène).
+const REEL_VS = `
+  attribute vec2 genre;
+  varying vec2 vUv; varying vec3 vN; varying vec3 vP; flat varying int vGenre;
+  void main() {
+    vUv = uv; vN = normal; vGenre = int(genre.x + 0.5);
+    vec4 w = modelMatrix * vec4(position, 1.0); vP = w.xyz;
+    gl_Position = projectionMatrix * viewMatrix * w;
+  }`;
+const REEL_FS = `
+  #define MAXL ${MAXL}
+  #define MAXS ${MAXS}
+  #define toneMappingExposure uExpo
+  #include <tonemapping_pars_fragment>
+  uniform sampler2D tAlbedo, tAmb, tLamp, tLum;
+  uniform vec2 uPlanche; uniform float uR, uCoupe, uBrillance, uHaut, uFacade, uLisere;
+  uniform int uN, uNS; uniform vec3 uSection;
+  uniform vec2 uST[MAXS]; uniform vec3 uSC[MAXS], uSP[MAXS];
+  uniform vec3 uLG[MAXL]; uniform float uLI[MAXL];
+  varying vec2 vUv; varying vec3 vN; varying vec3 vP; flat varying int vGenre;
+  vec4 fin(vec3 c) { return linearToOutputTexel(vec4(AgXToneMapping(c), 1.0)); }
+  void main() {
+    // murs, façades et ce qui s'y accroche sont coupés à la hauteur choisie, les plafonniers partent avec le plafond
+    if ((vGenre == 1 || vGenre == 4) && vP.y > uCoupe) discard;
+    if (vGenre >= 10 && uCoupe < uHaut - 0.05 && vP.y > uHaut - 0.2) discard;
+    bool mur = vGenre == 1 || vGenre == 4;
+    bool coupe = mur && uCoupe < uHaut - 0.05;
+    if (!gl_FrontFacing && !mur) { gl_FragColor = fin(vec3(0.0)); return; }
+    if (!gl_FrontFacing || (coupe && vP.y > uCoupe - 0.012)) { gl_FragColor = fin(uSection * uLisere); return; }
+    vec3 alb = texture2D(tAlbedo, vUv).rgb;
+    vec3 N = normalize(vN), V = normalize(cameraPosition - vP);
+    // façades et flancs du socle : l'ambiance y est atténuée et sans la teinte bleue du ciel, la maquette reste posée dans le noir
+    vec3 Ea = texture2D(tAmb, vUv).rgb;
+    if (vGenre == 4 || vGenre == 2) Ea = vec3(dot(Ea, vec3(0.2126, 0.7152, 0.0722))) * uFacade;
+    vec3 c = alb * (Ea + texture2D(tLamp, vUv).rgb);
+    // reflet des lampes : seulement sur les surfaces horizontales tournées vers le haut (sols, plans, dessus)
+    float lisse = smoothstep(0.85, 0.97, N.y) * uBrillance;
+    if (lisse > 0.0) {
+      vec3 S = vec3(0.0);
+      for (int i = 0; i < MAXS; i++) {
+        if (i >= uNS) break;
+        vec4 t = texture2D(tLum, (vUv + uST[i]) / uPlanche);
+        vec3 l = t.rgb * (t.a * uR) * uSC[i];
+        vec3 L = normalize(uSP[i] - vP), Hh = normalize(L + V);
+        float nh = max(dot(N, Hh), 0.0);
+        float fres = 0.04 + 0.96 * pow(1.0 - max(dot(V, Hh), 0.0), 5.0);
+        S += l * (pow(nh, 60.0) * 8.0 * fres);
+      }
+      c += S * lisse;
+    }
+    // diffuseur ou abat-jour d'une lampe allumée : il brille de sa couleur
+    if (vGenre >= 10) {
+      int k = vGenre - 10;
+      for (int i = 0; i < MAXL; i++) { if (i >= uN) break; if (int(uLI[i] + 0.5) == k) c += uLG[i]; }
+    }
+    gl_FragColor = fin(c);
+  }`;
+
+// Charge les données, construit la scène réaliste et la substitue aux pavés. Renvoie vrai si le rendu réaliste est en
+// place, faux sinon (la page reste alors telle qu'elle était, sans erreur).
+async function chargerReel() {
+  const R = DONNEES.realiste;
+  if (!R || INTEGRE || params.get("realiste") === "0") return false;
+  const t0 = performance.now();
+  try {
+    const gl = rendu.getContext();
+    if (!rendu.capabilities.isWebGL2 || !(rendu.extensions.has("EXT_color_buffer_float") || rendu.extensions.has("EXT_color_buffer_half_float")))
+      throw new Error("cibles de rendu en virgule flottante absentes");
+    REEL.recu = {};
+    await Promise.all(Object.values(R.morceaux).flat().map(reelScript));
+    const lire = nom => {
+      const m = REEL.recu[nom];
+      if (!m || m.length !== R.morceaux[nom].length || m.some(x => typeof x !== "string")) throw new Error("morceaux manquants : " + nom);
+      return reelOctets(m.join(""));
+    };
+    const geo = reelGeometrie(lire("geometrie"));
+    const [alb, lum] = await Promise.all([
+      reelImage(lire("albedo"), R.types.albedo, {}),
+      reelImage(lire("lumieres"), R.types.lumieres, { premultiplyAlpha: "none", colorSpaceConversion: "none" }),
+    ]);
+    // les chaînes base64 (une dizaine de Mo de tas) ne servent plus
+    REEL.recu = null;
+    const L = R.lumieres;
+    const ta = new T.Texture(alb);
+    ta.colorSpace = T.SRGBColorSpace; ta.flipY = false; ta.anisotropy = Math.min(4, rendu.capabilities.getMaxAnisotropy());
+    ta.generateMipmaps = true; ta.minFilter = T.LinearMipmapLinearFilter; ta.needsUpdate = true;
+    const tl = new T.Texture(lum);
+    tl.colorSpace = T.NoColorSpace; tl.flipY = false; tl.premultiplyAlpha = false;
+    tl.generateMipmaps = false; tl.minFilter = T.LinearFilter; tl.magFilter = T.LinearFilter; tl.needsUpdate = true;
+    const cible = () => new T.WebGLRenderTarget(L.tuile, L.tuile, { type: T.HalfFloatType, format: T.RGBAFormat,
+      minFilter: T.LinearFilter, magFilter: T.LinearFilter, depthBuffer: false, generateMipmaps: false });
+    const rtAmb = cible(), rtLamp = cible();
+    const tuileDe = nom => {
+      const c = L.cartes.find(x => x.nom === nom);
+      return c ? { pos: new T.Vector2(c.tuile % L.colonnes, Math.floor(c.tuile / L.colonnes)), echelle: c.echelle } : null;
+    };
+    const planche = new T.Vector2(L.colonnes, L.rangees);
+    const tableau = (n, F) => Array.from({ length: n }, () => new F());
+    const uni = (extra) => ({ tLum: { value: tl }, uPlanche: { value: planche }, uR: { value: L.plage_rgbm }, ...extra });
+    const matAmb = new T.ShaderMaterial({ vertexShader: REEL_CUMUL_VS, fragmentShader: REEL_FS_AMBIANCE, depthTest: false, depthWrite: false,
+      uniforms: uni({ uTN: { value: new T.Vector2() }, uTJ: { value: new T.Vector2() }, uAN: { value: 0 }, uAJ: { value: 0 } }) });
+    const matLamp = new T.ShaderMaterial({ vertexShader: REEL_CUMUL_VS, fragmentShader: REEL_FS_LAMPES, depthTest: false, depthWrite: false,
+      uniforms: uni({ uN: { value: 0 }, uLT: { value: tableau(MAXL, T.Vector2) }, uLC: { value: tableau(MAXL, T.Vector3) } }) });
+    const finale = new T.ShaderMaterial({ vertexShader: REEL_VS, fragmentShader: REEL_FS, side: T.DoubleSide,
+      uniforms: uni({
+        tAlbedo: { value: ta }, tAmb: { value: rtAmb.texture }, tLamp: { value: rtLamp.texture },
+        uExpo: { value: 1 }, uCoupe: { value: hauteurMurs }, uHaut: { value: geo.hauteur }, uFacade: { value: 0.08 },
+        uSection: { value: new T.Color(REEL_COUPE_TEINTE) }, uLisere: { value: 1.2 }, uBrillance: { value: 0.55 },
+        uN: { value: 0 }, uNS: { value: 0 }, uST: { value: tableau(MAXS, T.Vector2) }, uSC: { value: tableau(MAXS, T.Vector3) },
+        uSP: { value: tableau(MAXS, T.Vector3) }, uLG: { value: tableau(MAXL, T.Vector3) }, uLI: { value: new Array(MAXL).fill(-1) },
+      }) });
+    const maison = new T.Mesh(geo.g, finale);
+    maison.frustumCulled = false;
+    const quad = new T.Mesh(new T.PlaneGeometry(2, 2), matAmb);
+    const sceneCumul = new T.Scene(); sceneCumul.add(quad);
+    const camCumul = new T.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+    // essai à blanc des trois shaders dans une cible de 4 pixels : un shader refusé par ce GPU ferait un écran noir,
+    // la page garde alors son rendu en pavés
+    const essai = new T.WebGLRenderTarget(4, 4, { type: T.HalfFloatType, depthBuffer: true }), sceneEssai = new T.Scene();
+    sceneEssai.add(maison);
+    ERREUR_SHADER.v = null;
+    for (const m of [matAmb, matLamp]) { quad.material = m; rendu.setRenderTarget(essai); rendu.render(sceneCumul, camCumul); }
+    rendu.setRenderTarget(essai); rendu.render(sceneEssai, camera); rendu.setRenderTarget(null);
+    essai.dispose();
+    if (ERREUR_SHADER.v) throw new Error("shader refusé : " + ERREUR_SHADER.v);
+    // textures montées sur le GPU : dans l'appli, les copies décodées en mémoire (32 Mo) ne servent plus, une perte de
+    // contexte WebGL faisant recréer toute la vue. Ailleurs on les garde, three.js sait les remonter après un contexte revenu.
+    if (window.Maison3dAndroid || params.get("liberer") === "1") for (const b of [alb, lum]) if (b.close) b.close();
+    Object.assign(REEL, { finale, matAmb, matLamp, rtAmb, rtLamp, quad, sceneCumul, camCumul,
+      maison, textures: [ta, tl], bases: { nuit: tuileDe("base_nuit"), jour: tuileDe("base_jour") }, tuileDe,
+      sigAmb: "", sigLamp: "", accumulations: { ambiance: 0, lampes: 0 }, cuisson: R.cuisson, sommets: geo.sommets, triangles: geo.triangles,
+      chargement_ms: 0 });
+    // la scène : l'appartement cuit remplace les pavés, les lampes perdent leurs supports et leur tache au sol
+    scene.remove(murs, linteaux, meubles, ...SOLS);
+    scene.add(maison);
+    solides.length = 0; solides.push(maison);
+    for (const lp of lampes.values()) {
+      lp.supports.forEach(m => lp.groupe.remove(m));
+      lp.tuile = tuileDe(lp.def.entite);
+      lp.tailleHalo = lp.def.type === "lampe" ? 0.55 : 0.75;
+    }
+    REEL.actif = true;
+    finale.uniforms.uCoupe.value = hauteurMurs;
+    lampes.forEach(appliquer);
+    // premier rendu : cumuls faits et shaders compilés avant que l'appli ne montre la vue
+    majReel();
+    rendu.compile(scene, camera);
+    REEL.chargement_ms = Math.round(performance.now() - t0);
+    demander();
+    return true;
+  } catch (e) {
+    REEL.recu = null; REEL.erreur = String(e && e.message || e);
+    console.warn("[vue3d] rendu réaliste abandonné :", REEL.erreur);
+    return false;
+  }
+}
+// ce qu'une lampe change à la scène en rendu réaliste : plus d'ampoule ni de tache au sol (la lumière est cuite),
+// le halo reste, la lumière ponctuelle ne sert plus (jamais retirée : en changer le nombre recompile les shaders)
+function appliquerReel(lp, c, v) {
+  const m = Math.min(1, v);
+  lp.ampoule.visible = false; lp.flaque.visible = false; lp.neutre.visible = false;
+  lp.lumiere.intensity = 0;
+  lp.halo.material.opacity = Math.min(1, v * 1.4) * 0.75;
+  lp.halo.visible = !vueEntiere && lp.halo.material.opacity > 0.002;
+  // couleur envoyée à la cuisson : en lumière linéaire (les couleurs de Home Assistant sont en sRGB)
+  const k = lp.cReel || (lp.cReel = new T.Color());
+  k.copy(c); if (lp.couleurHA && !desature) k.convertSRGBToLinear();
+  // la luminosité perçue suit à peu près le carré de la consigne de HA : 50 % donne un quart de la lumière
+  lp.vReel = v <= 1 ? v * v : 1 + (v - 1) * 0.8;
+}
+// ambiance et lampes pour l'image qui va être dessinée : n'accumule dans les cibles que si quelque chose a changé
+const reelLum = c => 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
+const reelCle = a => a.map(x => x.toFixed(4)).join(",");
+function majReel() {
+  const R = REEL, F = R.finale.uniforms;
+  // jour : l'intensité de l'appli (1 le jour, 0,1 à 0,25 la nuit) ou le mode jour du panneau
+  const mixJour = Math.max(jour ? 1 : 0, Math.max(0, Math.min(1, (intensite - 0.3) / 0.7)));
+  const nuit = 0.7 + 0.3 * Math.min(1, intensite / 0.3);
+  const aN = R.bases.nuit ? R.bases.nuit.echelle * REEL_AMBIANCE_NUIT * nuit * (1 - mixJour) : 0;
+  const aJ = R.bases.jour ? R.bases.jour.echelle * REEL_AMBIANCE_JOUR * mixJour : 0;
+  F.uExpo.value = REEL_EXPO_NUIT * (1 - mixJour) + REEL_EXPO_JOUR * mixJour;
+  const cleA = reelCle([aN, aJ]);
+  if (cleA !== R.sigAmb) {
+    R.sigAmb = cleA;
+    const u = R.matAmb.uniforms;
+    if (R.bases.nuit) u.uTN.value.copy(R.bases.nuit.pos);
+    if (R.bases.jour) u.uTJ.value.copy(R.bases.jour.pos);
+    u.uAN.value = aN; u.uAJ.value = aJ;
+    reelAccumuler(R.rtAmb, R.matAmb); R.accumulations.ambiance++;
+  }
+  // lampes allumées : leurs cartes, leur couleur, leur luminosité
+  const u = R.matLamp.uniforms, cle = [], fortes = [];
+  let k = 0;
+  for (const lp of lampes.values()) {
+    if (!lp.tuile || !(lp.vReel > 0.001) || k >= MAXL) continue;
+    const f = lp.tuile.echelle * REEL_PUISSANCE[lp.def.type] * lp.vReel, c = lp.cReel;
+    u.uLT.value[k].copy(lp.tuile.pos);
+    u.uLC.value[k].set(c.r * f, c.g * f, c.b * f);
+    F.uLI.value[k] = lp.index;
+    F.uLG.value[k].set(c.r * lp.vReel * 1.6, c.g * lp.vReel * 1.6, c.b * lp.vReel * 1.6);
+    cle.push(c.r * f, c.g * f, c.b * f, lp.index);
+    fortes.push({ lp, force: reelLum(c) * f });
+    k++;
+  }
+  u.uN.value = F.uN.value = k;
+  const cleL = reelCle(cle);
+  if (cleL !== R.sigLamp) { R.sigLamp = cleL; reelAccumuler(R.rtLamp, R.matLamp); R.accumulations.lampes++; }
+  // reflets : les MAXS lampes les plus fortes
+  fortes.sort((a, b) => b.force - a.force);
+  F.uNS.value = Math.min(MAXS, fortes.length);
+  for (let i = 0; i < F.uNS.value; i++) {
+    const { lp } = fortes[i], c = lp.cReel, f = lp.tuile.echelle * REEL_PUISSANCE[lp.def.type] * lp.vReel;
+    F.uST.value[i].copy(lp.tuile.pos); F.uSC.value[i].set(c.r * f, c.g * f, c.b * f); F.uSP.value[i].copy(lp.halo.position);
+  }
+}
+function reelAccumuler(cible, materiau) {
+  const R = REEL, avant = rendu.getRenderTarget();
+  R.quad.material = materiau;
+  rendu.setRenderTarget(cible); rendu.render(R.sceneCumul, R.camCumul); rendu.setRenderTarget(avant);
+}
+// une ligne de mesure par minute dans la console de la page (logcat dans l'appli) : cadence, temps de dessin, cumuls
+// faits, mémoire. Sert aux mesures longues sur la tablette, ne fait rien tant que le rendu réaliste n'est pas en place.
+setInterval(() => {
+  if (REEL.actif && !enPause) console.info("[vue3d] " + JSON.stringify(window.vue3d.statistiques()));
+}, 60000);
+// contexte WebGL revenu : les cibles de rendu sont vides, tout est à refaire à la prochaine image
+toile.addEventListener("webglcontextrestored", () => { if (REEL.actif) { REEL.sigAmb = REEL.sigLamp = ""; demander(); } });
 
 // ---------- la maison en grand (0.8.0) ----------
 // Demande du 23/10/2026 : toucher la maison de l'accueil l'ouvre en grand, et on règle la maison dans la
@@ -1679,6 +1998,16 @@ window.vue3d = {
   version: () => DONNEES.version,
   dateVersion: () => DONNEES.date,
   etat, etats, poser, action, demo,
+  // 0.10.0 : le rendu réaliste est-il en place ? (cuisson, taille, cumuls faits), et images par seconde mesurées
+  realiste: () => REEL.actif ? { actif: true, cuisson: REEL.cuisson, sommets: REEL.sommets, triangles: REEL.triangles,
+    chargement_ms: REEL.chargement_ms, accumulations: { ...REEL.accumulations } } : { actif: false, erreur: REEL.erreur },
+  statistiques: () => {
+    const t = Array.from(STAT.temps).filter(x => x > 0).sort((a, b) => a - b), n = t.length;
+    const ips = n > 1 ? 1000 * (n - 1) / (t[n - 1] - t[0]) : 0;
+    return { realiste: REEL.actif, images: STAT.images, ips: +ips.toFixed(1), cpu_ms: +(STAT.cpu / Math.max(1, STAT.images)).toFixed(2),
+      accumulations: REEL.actif ? { ...REEL.accumulations } : null, tas_mo: performance.memory ? +(performance.memory.usedJSHeapSize / 1048576).toFixed(1) : null,
+      textures: rendu.info.memory.textures, geometries: rendu.info.memory.geometries };
+  },
   lampes: () => DONNEES.lampes.map(l => ({ entite: l.entite, nom: l.nom, piece: l.piece, on: lampes.get(l.entite).on })),
   // 0.6.0 : télé et enceintes connues de la page, avec l'état et le volume montrés
   medias: () => (DONNEES.medias || []).map(m => { const o = medias.get(m.entite); return { entite: m.entite, alias: m.alias, nom: m.nom, type: m.type, etat: o.etat, volume: o.volume }; }),
@@ -1946,9 +2275,12 @@ if (params.get("medias")) params.get("medias").split(",").forEach(s => {
 // ?allumer=light.salon_plafond,light.cuisine_suspensions : lampes allumées d'emblée, pour les captures des maquettes
 if (params.get("allumer")) poser(Object.fromEntries(params.get("allumer").split(",").map(e => [e.trim(), "on"])));
 if (params.get("fondu") === "1") document.body.classList.add("fondu");
-// l'appli peut maintenant envoyer les états initiaux
-if (window.Maison3dAndroid && window.Maison3dAndroid.pret) window.Maison3dAndroid.pret(DONNEES.version);
-else versHote({ type: "pret", version: DONNEES.version });
+// l'appli peut maintenant envoyer les états initiaux, une fois le rendu réaliste en place (ou abandonné, dans ce cas
+// la page garde le rendu en pavés) : la WebView reste invisible jusque-là
+Promise.race([chargerReel(), new Promise(ok => setTimeout(() => ok(false), 20000))]).then(() => {
+  if (window.Maison3dAndroid && window.Maison3dAndroid.pret) window.Maison3dAndroid.pret(DONNEES.version);
+  else versHote({ type: "pret", version: DONNEES.version });
+});
 </script>
 </body>
 </html>

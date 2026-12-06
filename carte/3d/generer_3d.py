@@ -11,9 +11,16 @@ sinon config/ à la racine du dépôt, voir poc/maison.py). Sorties :
   l'interface `window.vue3d` (alias `window.maison3d`, que la tablette Android appelle encore) et pour le pont postMessage.
 Le modèle de page (vue3d_modele.html) et three.js restent ici, dans le moteur.
 
+Rendu réaliste (0.10.0) : si carte/realiste/ de la configuration contient une cuisson complète (geometrie.bin, albedo.jpg
+ou .png, lumieres.png, lumieres.json, voir realiste/cuire_blender.py), les données sont rangées en morceaux de 3 Mo au
+plus, des petits fichiers .js à côté de la page (genere/android/maison3d/realiste/, aucun fichier ne dépasse le garde-fou
+de 5 Mo), et la page les charge au démarrage. Sans cuisson, ou si elle est incomplète, la page garde le rendu en
+pavés et le dossier realiste/ généré est supprimé.
+
 Usage : python carte/3d/generer_3d.py
 """
 import base64
+import hashlib
 import json
 import re
 import struct
@@ -26,6 +33,10 @@ import maison  # noqa: E402
 
 CARTE = maison.chemin("carte")
 PAGE = maison.chemin("genere/android/maison3d/vue3d.html")
+REALISTE = CARTE / "realiste"
+MORCEAU = 3_000_000  # caractères base64 par fichier de données réalistes (4 Mo de PNG en font 2)
+FICHIERS_REALISTES = {"geometrie": ("geometrie.bin",), "albedo": ("albedo.jpg", "albedo.png"),
+                      "lumieres": ("lumieres.png",)}
 EP = 0.10  # épaisseur des murs, en m
 LINTEAU = 2.10  # haut des portes
 
@@ -239,6 +250,60 @@ def ecrire_glb(objets, chemin, version):
         f.write(struct.pack("<II", len(binaire), 0x004E4942) + bytes(binaire))
 
 
+# ---------- données du rendu réaliste ----------
+
+def type_image(octets):
+    """Type MIME d'une image d'après ses premiers octets (PNG ou JPEG), None sinon."""
+    if octets[:4] == b"\x89PNG":
+        return "image/png"
+    if octets[:3] == b"\xff\xd8\xff":
+        return "image/jpeg"
+    return None
+
+
+def preparer_realiste(cuisson, sortie):
+    """Range la cuisson réaliste de [cuisson] en morceaux .js dans [sortie] et renvoie ce que la page doit savoir,
+    ou None (avec le dossier [sortie] vidé) quand il n'y a pas de cuisson complète. Chaque morceau appelle
+    window.__realiste(nom, rang, base64) : un chargement par balise script, sans réseau ni XMLHttpRequest, qui marche
+    depuis file:///android_asset/ (fetch n'y est pas permis)."""
+    if sortie.is_dir():
+        for ancien in sortie.glob("*.js"):
+            ancien.unlink()
+    if not cuisson.is_dir():
+        return None
+    lus = {}
+    for nom, candidats in FICHIERS_REALISTES.items():
+        f = next((cuisson / c for c in candidats if (cuisson / c).is_file()), None)
+        if f is None:
+            print(f"rendu réaliste ignoré : {cuisson / candidats[0]} absent (cuisson incomplète)", file=sys.stderr)
+            return None
+        lus[nom] = f.read_bytes()
+    if not (cuisson / "lumieres.json").is_file() or lus["geometrie"][:4] != b"MV3D":
+        print("rendu réaliste ignoré : lumieres.json absent ou geometrie.bin illisible", file=sys.stderr)
+        return None
+    types = {n: type_image(lus[n]) for n in ("albedo", "lumieres")}
+    if None in types.values():
+        print("rendu réaliste ignoré : image de cuisson inconnue (PNG ou JPEG attendu)", file=sys.stderr)
+        return None
+    manifeste = json.loads((cuisson / "lumieres.json").read_text(encoding="utf-8"))
+    empreinte = hashlib.sha256()
+    for nom in sorted(lus):
+        empreinte.update(lus[nom])
+    empreinte.update(json.dumps(manifeste, sort_keys=True).encode("utf-8"))
+    sortie.mkdir(parents=True, exist_ok=True)
+    morceaux = {}
+    for nom, octets in lus.items():
+        texte = base64.b64encode(octets).decode("ascii")
+        morceaux[nom] = []
+        for rang, debut in enumerate(range(0, len(texte), MORCEAU)):
+            fichier = f"{nom}.{rang}.js"
+            (sortie / fichier).write_text(
+                f'window.__realiste&&window.__realiste("{nom}",{rang},"{texte[debut:debut + MORCEAU]}");\n', encoding="ascii")
+            morceaux[nom].append(f"{sortie.name}/{fichier}")
+    return {"cuisson": empreinte.hexdigest()[:8], "lumieres": manifeste, "morceaux": morceaux, "types": types,
+            "octets": {n: len(o) for n, o in lus.items()}}
+
+
 def main():
     if not (CARTE / "pieces.json").exists():
         raise SystemExit(f"{CARTE / 'pieces.json'} absent : le plan de l'appartement va dans carte/ du dossier de configuration "
@@ -277,9 +342,13 @@ def main():
         "medias": meubles.get("medias", []), "groupes_medias": meubles.get("groupes_medias", {}),
         "emprise": pieces["repere"]["emprise"],
     }
-    page = assembler_page(scene, version, pieces["date"])
     PAGE.parent.mkdir(parents=True, exist_ok=True)
+    realiste = preparer_realiste(REALISTE, PAGE.parent / "realiste")
+    if realiste:
+        scene["realiste"] = realiste
+    page = assembler_page(scene, version, pieces["date"])
     PAGE.write_text(page, encoding="utf-8")
+    print(f"rendu réaliste : {'cuisson ' + realiste['cuisson'] + ', ' + str(sum(len(v) for v in realiste['morceaux'].values())) + ' fichiers de données' if realiste else 'absent, rendu en pavés'}")
     print(f"modele.glb : {len(objets)} nœuds ({len(b_murs)} pans de mur, {len(meubles['meubles'])} meubles, "
           f"{len(lampes['lampes'])} ampoules). vue3d.html : {len(page) // 1024} Ko")
 

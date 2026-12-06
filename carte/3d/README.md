@@ -6,13 +6,25 @@ Vue 3D de l'appartement avec ses meubles et ses ampoules, pour voir sur l'écran
 
 | Fichier | Rôle |
 |---|---|
-| `vue3d.html` | Généré dans `genere/android/maison3d/` de la configuration, rangé dans les assets de l'APK par `build.gradle.kts`. Page autonome, three.js 0.170.0 inclus : fonctionne hors ligne, depuis `file:///android_asset/` comme depuis un serveur. Environ 700 Ko. |
+| `vue3d.html` | Généré dans `genere/android/maison3d/` de la configuration, rangé dans les assets de l'APK par `build.gradle.kts`. Page autonome, three.js 0.170.0 inclus : fonctionne hors ligne, depuis `file:///android_asset/` comme depuis un serveur. Environ 800 Ko. |
 | `modele.glb` | Généré dans `carte/` de la configuration : le même appartement en glTF binaire, pour Home Assistant (cartes 3DHome ou floor3d) ou n'importe quel visualiseur. |
 | `generer_3d.py` | Régénère les deux à partir des trois fichiers de la configuration. |
 | `vue3d_modele.html` | Modèle de la page (le générateur y injecte three.js et les données). |
 | `vendor/` | three.js 0.170.0 (`three.module.min.js`) et sa licence MIT. La page n'embarque plus de police depuis la 0.4.1 (plus d'étiquettes). |
 
+| `realiste/*.js` | Généré à côté de la page quand la configuration a une cuisson dans `carte/realiste/` (0.10.0) : géométrie, albédo et cartes de lumière en morceaux base64 de 3 Mo au plus, chargés par des balises `script` (aucun fichier ne dépasse le garde-fou de 5 Mo). Sans cuisson, le dossier n'existe pas. |
+
 Pour déplacer une lampe ou un meuble : corriger `lampes.json` ou `meubles.json` de la configuration, puis `python carte/3d/generer_3d.py`, et recompiler l'APK.
+
+## Rendu réaliste (0.10.0)
+
+Si `carte/realiste/` de la configuration contient une cuisson complète (`geometrie.bin`, `albedo.jpg`, `lumieres.png`, `lumieres.json`, voir `realiste/cuire_blender.py`), `generer_3d.py` range les données dans `genere/android/maison3d/realiste/` et la page remplace les pavés par l'appartement cuit par Cycles. Chaque lampe a sa carte de lumière : la lumière d'un point est la somme des cartes allumées, multipliées par la couleur et la luminosité reçues de Home Assistant (ce qui est exact, la lumière est linéaire). Cette somme est faite dans deux cibles de rendu de la taille d'une carte (ambiance du jour ou de la nuit, lampes), refaites seulement quand l'ambiance ou un état de lampe change : le coût d'une image ne dépend pas du nombre de lampes allumées. Les reflets ne suivent que les 4 lampes les plus fortes.
+
+Toute l'API ci-dessous reste valable : `etat`, `action`, `montrer`, `rotation`, `disposition`, `regime`, `teintes` (l'`intensite` règle le jour et la nuit : 0,3 et moins la nuit, 1 le jour, le mode jour du panneau force le jour), `murs`, `desaturer`, le pont Android. En rendu réaliste, les ampoules, supports et taches au sol des lampes disparaissent (la lumière est cuite), les halos, ondes, particules, étiquettes, télé et enceintes restent.
+
+Repli sur le rendu en pavés, sans erreur : pas de cuisson (config-exemple, tests), cuisson incomplète, client web (la CSP n'admet aucun fichier voisin), `?realiste=0`, GPU sans cibles de rendu flottantes, shader refusé par le GPU ou donnée illisible. La page attend le chargement (20 s au plus) avant d'appeler `pret` : la vue reste invisible jusque-là dans l'appli.
+
+Interfaces ajoutées : `maison3d.realiste()` (`{actif, cuisson, sommets, triangles, chargement_ms, accumulations}` ou `{actif: false, erreur}`) et `maison3d.statistiques()` (images par seconde mesurées, temps de dessin, cumuls faits, mémoire). Une ligne `[vue3d] {...}` de ces statistiques part dans la console toutes les minutes en rendu réaliste (logcat dans l'appli).
 
 ## Paramètres d'adresse
 
@@ -24,6 +36,7 @@ Pour déplacer une lampe ou un meuble : corriger `lampes.json` ou `meubles.json`
 - `?regime=0` ou `1` : régime de l'accueil au chargement (0.7.0).
 - `?angle=75` : angle de la vue fixe en degrés (0.6.0, -31,5 par défaut).
 - `?allumer=light.salon_plafond,light.cuisine_suspensions` : lampes allumées d'emblée, sans animation (0.5.0), pour les captures des maquettes.
+- `?realiste=0` : garde le rendu en pavés même quand une cuisson est présente (0.10.0).
 - `?pr=1.25` : résolution de la toile en pixels réels par pixel CSS (1,25 sur l'accueil de la tablette, 1,5 sans le paramètre), jamais au-dessus de celle de l'écran.
 
 ## Interface JavaScript `window.maison3d` (alias de `window.vue3d`)

@@ -133,3 +133,136 @@ def test_c11_plan_absent_donne_un_message_clair(tmp_path):
     shutil.copy2(EXEMPLE / "maison.json", vide / "maison.json")
     r = lancer(vide)
     assert r.returncode != 0 and "pieces.json" in r.stderr and "config-exemple/carte/" in r.stderr
+
+
+# ---------- rendu réaliste (0.10.0) ----------
+
+PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 64
+JPEG = b"\xff\xd8\xff\xe0" + b"\x00" * 64
+
+
+def cuisson_factice(config, gros=False):
+    """Une cuisson minimale : en-tête MV3D, deux images et le manifeste des cartes de lumière. [gros] : des PNG de 4 Mo,
+    pour obtenir plusieurs morceaux."""
+    d = config / "carte" / "realiste"
+    d.mkdir(parents=True)
+    (d / "geometrie.bin").write_bytes(b"MV3D" + (1).to_bytes(4, "little") + (4).to_bytes(4, "little") + b"{}  " + b"\x01\x02" * 50)
+    (d / "albedo.jpg").write_bytes(JPEG)
+    (d / "lumieres.png").write_bytes(PNG + (os.urandom(4_000_000) if gros else b""))
+    (d / "lumieres.json").write_text(json.dumps({"tuile": 8, "colonnes": 2, "rangees": 1, "plage_rgbm": 8.0,
+                                                 "cartes": [{"nom": "base_nuit", "tuile": 0, "echelle": 1.0}]}), encoding="utf-8")
+    return d
+
+
+def donnees_page(config):
+    """Le descriptor `realiste` embarqué dans la page générée, ou None."""
+    html = sorties(config)[1].read_text(encoding="utf-8")
+    debut = html.index("const DONNEES = ") + len("const DONNEES = ")
+    scene, _ = json.JSONDecoder().raw_decode(html[debut:])
+    return scene.get("realiste")
+
+
+def test_r1_sans_cuisson_la_page_garde_le_rendu_en_paves(copie):
+    """config-exemple/ n'a pas de carte/realiste/ : aucune donnée, aucun fichier, la page ne cherche rien."""
+    assert lancer(copie).returncode == 0
+    assert donnees_page(copie) is None
+    assert not (sorties(copie)[1].parent / "realiste").exists()
+
+
+def test_r2_la_cuisson_est_rangee_en_morceaux_sous_le_garde_fou(copie):
+    cuisson_factice(copie, gros=True)
+    r = lancer(copie)
+    assert r.returncode == 0, r.stderr
+    desc = donnees_page(copie)
+    assert desc and desc["types"] == {"albedo": "image/jpeg", "lumieres": "image/png"}
+    assert desc["lumieres"]["tuile"] == 8 and len(desc["cuisson"]) == 8
+    dossier = sorties(copie)[1].parent
+    fichiers = sorted((dossier / "realiste").glob("*.js"))
+    assert fichiers and max(f.stat().st_size for f in fichiers) < 5 * 1024 * 1024
+    assert len(desc["morceaux"]["lumieres"]) >= 2
+    # chaque morceau annoncé existe, et recoller les morceaux redonne l'octet près le fichier de la cuisson
+    import base64
+    import re
+    for nom, source in (("geometrie", "geometrie.bin"), ("albedo", "albedo.jpg"), ("lumieres", "lumieres.png")):
+        texte = ""
+        for rang, chemin in enumerate(desc["morceaux"][nom]):
+            m = re.fullmatch(r'window\.__realiste&&window\.__realiste\("(\w+)",(\d+),"([A-Za-z0-9+/=]*)"\);\n',
+                             (dossier / chemin).read_text(encoding="ascii"))
+            assert m and m.group(1) == nom and int(m.group(2)) == rang
+            texte += m.group(3)
+        assert base64.b64decode(texte) == (copie / "carte" / "realiste" / source).read_bytes()
+
+
+def test_r3_cuisson_incomplete_ou_illisible_retombe_sur_les_paves(copie):
+    d = cuisson_factice(copie)
+    assert lancer(copie).returncode == 0 and donnees_page(copie)
+    # un fichier manquant : message sur stderr, plus de données, et les anciens morceaux sont retirés
+    (d / "lumieres.png").unlink()
+    r = lancer(copie)
+    assert r.returncode == 0 and "lumieres.png" in r.stderr and "ignoré" in r.stderr
+    assert donnees_page(copie) is None and not list((sorties(copie)[1].parent / "realiste").glob("*.js"))
+    # une géométrie qui n'est pas du MV3D
+    (d / "lumieres.png").write_bytes(PNG)
+    (d / "geometrie.bin").write_bytes(b"autre chose")
+    assert lancer(copie).returncode == 0 and donnees_page(copie) is None
+    # une image qui n'est ni PNG ni JPEG
+    (d / "geometrie.bin").write_bytes(b"MV3D" + b"\x00" * 20)
+    (d / "albedo.jpg").write_bytes(b"GIF89a")
+    assert lancer(copie).returncode == 0 and donnees_page(copie) is None
+
+
+def test_r4_la_cuisson_retiree_efface_les_morceaux_generes(copie):
+    d = cuisson_factice(copie)
+    assert lancer(copie).returncode == 0
+    dossier = sorties(copie)[1].parent / "realiste"
+    assert list(dossier.glob("*.js"))
+    shutil.rmtree(d)
+    assert lancer(copie).returncode == 0
+    assert not list(dossier.glob("*.js")) and donnees_page(copie) is None
+
+
+def test_r5_la_sortie_avec_cuisson_est_identique_d_une_execution_a_l_autre(copie):
+    cuisson_factice(copie)
+    sortie = []
+    for _ in range(2):
+        assert lancer(copie).returncode == 0
+        page = sorties(copie)[1]
+        sortie.append((page.read_bytes(), {f.name: f.read_bytes() for f in (page.parent / "realiste").glob("*.js")}))
+    assert sortie[0] == sortie[1]
+
+
+def test_r6_la_page_a_ses_gardes_de_repli(copie):
+    """Le rendu réaliste ne s'installe ni dans le client web (CSP sans fichier voisin), ni avec ?realiste=0, ni sans
+    cibles de rendu flottantes, et un shader refusé par le GPU le défait : la page reste celle des pavés. Elle attend le
+    chargement (ou son abandon) avant d'annoncer qu'elle est prête, sans jamais appeler le réseau."""
+    assert lancer(copie).returncode == 0
+    html = sorties(copie)[1].read_text(encoding="utf-8")
+    assert '!R || INTEGRE || params.get("realiste") === "0"' in html
+    assert "EXT_color_buffer_float" in html and "ERREUR_SHADER.v" in html
+    assert "catch (e)" in html and "rendu réaliste abandonné" in html
+    assert "Promise.race([chargerReel()" in html
+    # la sécurité reste dans l'appli : la page ne change jamais un état elle-même quand le pont existe
+    assert "pont.basculer(entite, voulu)" in html
+
+
+def test_r7_les_scripts_de_la_page_se_lisent(copie):
+    """Une erreur de syntaxe dans la page ne se verrait qu'au premier chargement sur la tablette."""
+    import shutil as _sh
+    node = _sh.which("node")
+    if not node:
+        pytest.skip("node absent")
+    cuisson_factice(copie)
+    assert lancer(copie).returncode == 0
+    html = sorties(copie)[1].read_text(encoding="utf-8")
+    blocs = [b for b in __import__("re").findall(r"<script>(.*?)</script>", html, flags=16) if b.strip()]
+    assert len(blocs) >= 2
+    verif = copie / "verif.js"
+    verif.write_text("const fs=require('fs');for(const f of process.argv.slice(2)){new (require('vm').Script)(fs.readFileSync(f,'utf8'),{filename:f});}",
+                     encoding="utf-8")
+    fichiers = []
+    for i, b in enumerate(blocs):
+        f = copie / f"bloc{i}.js"
+        f.write_text(b, encoding="utf-8")
+        fichiers.append(str(f))
+    r = subprocess.run([node, str(verif), *fichiers], capture_output=True, text=True, timeout=60)
+    assert r.returncode == 0, r.stderr

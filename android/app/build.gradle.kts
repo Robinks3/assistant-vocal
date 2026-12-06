@@ -85,6 +85,16 @@ if (fabriqueApk && "Maison3dAndroid" !in File(dossierLu, "genere/android/maison3
 if (fabriqueApk && "function mesures(" !in File(dossierLu, "genere/android/maison3d/vue3d.html").readText(Charsets.UTF_8)) {
     throw GradleException("${dossierLu.path}/genere/android/maison3d/vue3d.html périmée (sans les mesures de la 0.46.0) : relancer python carte/3d/generer_3d.py.")
 }
+// Rendu réaliste de la vue 3D (0.10.0) : la page annonce les morceaux de données qu'elle charge au démarrage
+// (realiste/*.js à côté d'elle). Un morceau absent ferait retomber la vue en pavés sans rien dire : on refuse plutôt.
+if (fabriqueApk) {
+    val page3d = File(dossierLu, "genere/android/maison3d/vue3d.html")
+    Regex("\"(realiste/[A-Za-z0-9_.]+\\.js)\"").findAll(page3d.readText(Charsets.UTF_8)).map { it.groupValues[1] }.toSet().forEach {
+        if (!File(page3d.parentFile, it).isFile) {
+            throw GradleException("${page3d.path} annonce $it, absent : relancer python carte/3d/generer_3d.py.")
+        }
+    }
+}
 val maison: Map<*, *> = try {
     groovy.json.JsonSlurper().parseText(File(dossierLu, "maison.json").readText(Charsets.UTF_8)) as Map<*, *>
 } catch (e: Exception) {
