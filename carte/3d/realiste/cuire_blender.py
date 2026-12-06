@@ -47,6 +47,8 @@ ap.add_argument("--dispositif", default="GPU")
 ap.add_argument("--blend", action="store_true")
 ap.add_argument("--textures", default=None,
                 help="dossier de textures photographiques (sources.json : rôle vers fichier, dimensions en mm, licence)")
+ap.add_argument("--grain", default="atlas", choices=["atlas", "page"],
+                help="page : les matières que la page texture elle-même (matieres.bin) sont cuites unies, sans motif")
 ap.add_argument("--debruit", type=int, default=1, help="1 : cartes de lumière débruitées par OIDN (compositeur)")
 ap.add_argument("--seulement", default="", help="cartes à cuire, séparées par des virgules (essais)")
 A = ap.parse_args(argv)
@@ -169,6 +171,12 @@ def _photo(nt, tc, bsdf, role, c):
     bsdf.inputs["Roughness"].default_value = RUGOSITE.get(role, 0.8)
 
 
+# matières dont la page porte le grain (exporter_matieres.py, rôles des préfixes) : avec --grain page, couleur unie
+GRAIN_PAGE = {"parquet": "parquet", "carrelage": "carrelage", "platre": "enduit", "tissu": "tissu_canape",
+              "linge": "linge", "tapis": "tapis", "bois": "bois", "bois_clair": "bois"}
+UNI = {"parquet": "#855531", "carrelage": "#D4D1CA"}
+
+
 def matiere(genre, couleur="#CCCCCC"):
     cle = (genre, couleur)
     if cle in MATS:
@@ -177,6 +185,11 @@ def matiere(genre, couleur="#CCCCCC"):
     m, nt, bsdf, tc = _base(f"{genre}_{couleur.strip('#')}")
     coul = bsdf.inputs["Base Color"]
     bsdf.inputs["Roughness"].default_value = 0.8
+    if A.grain == "page" and genre in GRAIN_PAGE:
+        coul.default_value = (*srgb_lin(UNI.get(genre, couleur)), 1)
+        bsdf.inputs["Roughness"].default_value = RUGOSITE.get(GRAIN_PAGE[genre], 0.8)
+        MATS[cle] = m
+        return m
     if ROLES.get(genre) in TEXTURES:
         _photo(nt, tc, bsdf, ROLES[genre], c)
         MATS[cle] = m

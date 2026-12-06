@@ -162,6 +162,8 @@ const uniformes = {
   // textures de détail répétées : une couche par rôle, taille réelle de la photo en mètres, force du grain
   tDetail: { value: null }, uTailles: { value: Array.from({ length: 8 }, () => new T.Vector2(1, 1)) },
   uDetail: { value: D.details ? 1.0 : 0.0 }, uCentre: { value: new T.Vector2(CX, CY) },
+  // ciel de jour venu d'en haut (murs coupés, pas de plafond) : les pièces sans fenêtre ne restent pas noires
+  uCiel: { value: 0 },
 };
 const matReel = new T.ShaderMaterial({
   uniforms: uniformes, side: T.DoubleSide,
@@ -184,7 +186,7 @@ const matReel = new T.ShaderMaterial({
     uniform vec3 uSection;
     uniform highp sampler2DArray tDetail;
     uniform vec2 uTailles[8], uCentre;
-    uniform float uDetail;
+    uniform float uDetail, uCiel;
     varying vec2 vUv; varying vec3 vN; varying vec3 vP; flat varying int vGenre; flat varying int vMat;
     // grain de la photo de la matière, projeté sur la face dominante en mètres du plan (même repère que Blender)
     float grain(vec3 N) {
@@ -217,6 +219,7 @@ const matReel = new T.ShaderMaterial({
       // façades et flancs du socle : l'ambiance de la nuit et du jour y est atténuée, la maquette reste posée dans le noir
       float amb = (vGenre == 4 || vGenre == 2) ? uFacade : 1.0;
       vec3 E = carte(uTuileNuit) * uNuit + carte(uTuileJour) * uJour;
+      E += vec3(uCiel * (0.35 + 0.65 * max(N.y, 0.0)));
       if (amb < 1.0) E = vec3(dot(E, vec3(0.2126, 0.7152, 0.0722))) * amb;   // sans la teinte bleue du ciel
       vec3 S = vec3(0.0);
       // reflet des lampes : seulement sur les surfaces horizontales tournées vers le haut (sols, plans, dessus)
@@ -305,12 +308,14 @@ const bases = { nuit: tuile("base_nuit"), jour: tuile("base_jour") };
 let jour = 0, expoNuit = +(params.get("expo") || 0.9), expoJour = +(params.get("expo") || 3.0), mode = "realiste";
 // part de la lumière de nuit (ciel par les fenêtres) : l'appartement éteint reste lisible sans être éclairé
 let ambianceNuit = +(params.get("nuit") || 30);
+let cielJour = +(params.get("ciel") || 0.12);
 // la luminosité perçue suit à peu près le carré de la consigne de HA : 50 % donne un quart de la lumière
 const courbe = b => b * b;
 
 function majUniformes() {
   if (bases.nuit) { uniformes.uTuileNuit.value.copy(bases.nuit.pos); uniformes.uNuit.value = bases.nuit.echelle * ambianceNuit * (1 - jour); }
   if (bases.jour) { uniformes.uTuileJour.value.copy(bases.jour.pos); uniformes.uJour.value = bases.jour.echelle * 0.6 * jour; }
+  uniformes.uCiel.value = cielJour * jour;
   let k = 0;
   for (const l of lampes) {
     if (l.affiche <= 0.001 || !l.tuile || k >= MAXL) continue;
