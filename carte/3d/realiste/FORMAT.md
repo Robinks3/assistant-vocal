@@ -1,4 +1,4 @@
-# Données cuites de la vue 3D réaliste, format 2
+# Données cuites de la vue 3D réaliste, format 2.1
 
 Ce que la chaîne de `carte/3d/realiste/` écrit dans `carte/realiste/` de la configuration, et ce que la page doit
 en faire. Une page qui suit ce document affiche la même image que `prototype_modele.html`. Tout changement de ce
@@ -13,10 +13,12 @@ format change son numéro ici et dans `VERSION.md`.
 | `lumieres.png` | `cuire_blender.py` | Planche des cartes de lumière en RGBM, tuiles de 512 px |
 | `lumieres.json` | `cuire_blender.py` | Manifeste de la planche |
 | `matieres.bin` | `exporter_matieres.py` | Rôle de matière de chaque sommet, pour le grain répété |
+| `grain/` | `assembler.py --textures` | Textures du grain, une image par rôle et `grain.json` |
 | `SOURCES.md` | à la main | Origine et licence des photos du grain |
 
-Les photos du grain (Poly Haven, CC0) restent hors des dépôts. `assembler.py --textures dossier` les réduit et les
-embarque dans la page.
+Les photos d'origine du grain (Poly Haven, CC0) restent hors des dépôts. `assembler.py --textures dossier` les
+réduit une fois dans `grain/`, puis chaque assemblage relit `grain/` sans le dossier des photos. Format 2.1 : ajout de
+`grain/`, rien d'autre ne change par rapport au format 2.
 
 ## geometrie.bin
 
@@ -58,6 +60,16 @@ Un octet par sommet de `geometrie.bin`, dans le même ordre. Rôles : 0 aucun, 1
 
 Avec `cuire_blender.py --grain page`, ces matières sont cuites unies dans l'atlas : le motif vient seulement de la
 page. Une cuisson `--grain atlas` (par défaut) garde son motif cuit et ne doit pas recevoir de grain trop fort.
+
+## grain/
+
+Une image JPEG de 512 px en niveaux de gris par rôle, nommée par le rôle (`parquet.jpg`, `carrelage.jpg`, `enduit.jpg`,
+`tissu_canape.jpg`, `linge.jpg`, `tapis.jpg`, `bois.jpg`). Luminance linéaire de la photo divisée par sa moyenne, codée
+`0,5 = 1`, répétable sans raccord visible, rangée bas en haut comme le v des UV (à charger sans retournement).
+
+`grain.json` : `roles` (même liste que `matieres.bin`, rôle 0 vide), `cote` (512), `tailles` (taille réelle de chaque
+photo en mètres, `[largeur, hauteur]`, dans l'ordre des rôles 1 à 7) et `sources` (asset, page, licence, auteurs).
+Sans `grain/`, la page n'applique aucun grain.
 
 ## Composition dans la page
 

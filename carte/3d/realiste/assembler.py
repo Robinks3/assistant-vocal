@@ -4,10 +4,11 @@ Lit la cuisson (geometrie.bin, albedo.jpg, lumieres.png, lumieres.json, produits
 carte/realiste/ de la configuration, ou dans --cuisson, et écrit genere/realiste/prototype.html : three.js, la
 géométrie et les images embarqués en base64, aucun accès réseau. Les planches du canevas sont prises dans cette page.
 
-Avec --textures (dossier des photos et de leur sources.json, voir cuire_blender.py) et matieres.bin dans la cuisson
-(exporter_matieres.py), la page reçoit aussi des textures de détail répétées en mètres réels : la photo de chaque
-matière passée en niveaux de gris, divisée par sa moyenne, qui module l'albédo de l'atlas. Le détail ne dépend plus de
-la résolution de l'atlas.
+Avec matieres.bin (exporter_matieres.py) et le dossier grain/ dans la cuisson, la page reçoit aussi des textures de
+détail répétées en mètres réels : la photo de chaque matière passée en niveaux de gris, divisée par sa moyenne, qui
+module l'albédo de l'atlas. Le détail ne dépend plus de la résolution de l'atlas. grain/ (une image de 512 px par
+rôle et grain.json) est écrit une fois par --textures dossier (photos et sources.json, voir cuire_blender.py), puis
+relu là à chaque assemblage : les photos d'origine ne sont plus nécessaires.
 
 Usage : python carte/3d/realiste/assembler.py [--cuisson dossier] [--sortie fichier] [--textures dossier]
 """
@@ -53,14 +54,16 @@ ROLES = ["", "parquet", "carrelage", "enduit", "tissu_canape", "linge", "tapis",
 COTE_DETAIL = 512
 
 
-def details(dossier):
-    """Une image de détail par rôle : luminance linéaire de la photo divisée par sa moyenne, codée 0,5 = 1, réduite
-    à COTE_DETAIL px en gardant le raccord (la photo est répétée avant réduction), rangée bas en haut comme les UV."""
-    import io
+def preparer_grain(dossier, cuisson):
+    """Écrit cuisson/grain/ : une image de détail par rôle (luminance linéaire de la photo divisée par sa moyenne,
+    codée 0,5 = 1, réduite à COTE_DETAIL px en gardant le raccord, la photo étant répétée avant réduction, rangée
+    bas en haut comme les UV) et grain.json (rôles, côté, taille réelle de chaque photo en mètres, source)."""
     import numpy as np
     from PIL import Image
     src = json.loads((dossier / "sources.json").read_text(encoding="utf-8"))
-    images, tailles = [], []
+    grain = cuisson / "grain"
+    grain.mkdir(exist_ok=True)
+    tailles, sources = [], []
     for role in ROLES[1:]:
         e = src[role]
         im = np.asarray(Image.open(dossier / e["fichier"]).convert("RGB"), np.float32) / 255
@@ -72,11 +75,22 @@ def details(dossier):
         triple = triple.resize((COTE_DETAIL * 3, COTE_DETAIL * 3), Image.LANCZOS)
         tuile = triple.crop((COTE_DETAIL, COTE_DETAIL, 2 * COTE_DETAIL, 2 * COTE_DETAIL))
         tuile = tuile.transpose(Image.FLIP_TOP_BOTTOM)
-        tampon = io.BytesIO()
-        tuile.save(tampon, "JPEG", quality=88)
-        images.append(b64(tampon.getvalue()))
+        tuile.save(grain / f"{role}.jpg", "JPEG", quality=88)
         tailles.append([round(v / 1000, 4) for v in e["dimensions_mm"]])
-    return {"roles": ROLES, "cote": COTE_DETAIL, "tailles": tailles, "images": images}
+        sources.append({k: e[k] for k in ("asset", "page", "licence", "auteurs") if k in e})
+    (grain / "grain.json").write_text(json.dumps(
+        {"roles": ROLES, "cote": COTE_DETAIL, "tailles": tailles, "sources": sources}, ensure_ascii=False, indent=1)
+        + "\n", encoding="utf-8", newline="\n")
+
+
+def details(cuisson):
+    """Textures de détail de la page, lues dans cuisson/grain/ (None s'il manque)."""
+    grain = cuisson / "grain"
+    if not (grain / "grain.json").exists():
+        return None
+    g = json.loads((grain / "grain.json").read_text(encoding="utf-8"))
+    images = [b64((grain / f"{r}.jpg").read_bytes()) for r in g["roles"][1:]]
+    return {"roles": g["roles"], "cote": g["cote"], "tailles": g["tailles"], "images": images}
 
 
 def main():
@@ -97,7 +111,9 @@ def main():
     (la, ha), (ll, hl) = taille_image(alb), taille_image(lum)
     memoire = (la * ha * 4 * 4 / 3 + ll * hl * 4) / 1048576
     mat = (cuisson / "matieres.bin").read_bytes() if (cuisson / "matieres.bin").exists() else None
-    det = details(Path(args.textures)) if args.textures and mat else None
+    if args.textures:
+        preparer_grain(Path(args.textures), cuisson)
+    det = details(cuisson) if mat else None
     if det:
         memoire += len(ROLES) * COTE_DETAIL ** 2 * 4 / 3 / 1048576
 
