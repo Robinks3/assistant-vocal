@@ -4,7 +4,7 @@ Journal du serveur (`poc/`) et de l'appli Home Assistant (`ha-app/`). L'appli An
 `android/VERSION.md`. La version s'affiche au démarrage du serveur et dans les capacités annoncées aux
 satellites.
 
-## Dépôt (2026-12-06), prototype de la vue 3D réaliste 0.1.0, sans changement de version du serveur
+## Dépôt (2026-12-06), prototype de la vue 3D réaliste 0.2.0, sans changement de version du serveur
 
 Phase de design, rien n'est branché dans l'appli ni dans le client web. Dossier `carte/3d/realiste/` :
 - `preparer.py` : lit le plan de la configuration (pièces, meubles, lampes, et la nouvelle liste facultative `fenetres` de `meubles.json`) et écrit `genere/realiste/scene.json` : murs, linteaux, plinthes, fenêtres, forme et matière de chaque meuble déduites de son nom (clés facultatives `forme` et `matiere`), lampes.
@@ -16,6 +16,7 @@ Phase de design, rien n'est branché dans l'appli ni dans le client web. Dossier
 - Planche de comparaison « vue fixe à deux images » : `rendu_fixe.py` (rendu Cycles final sous l'angle de l'accueil, murs coupés et bouchés, polygones des pièces projetés à l'écran, 10 s en HIP) et `recomposer_fixe.py` (éteint étalonné en bleu nuit, pièces allumées révélées par un masque doux).
 - Textures photographiques facultatives (`cuire_blender.py --textures dossier`, avec un `sources.json` : rôle, fichier, dimensions, licence) : photo passée en niveaux de gris puis teintée de la couleur du meuble, carrelage gardé tel quel, parquet laissé procédural (ses lames se lisent mieux à la densité de l'atlas).
 - Mesuré sur la Tab S6 (Chrome, Adreno 640, toile 1422x678 à 1,25) : chargement 1,3 s, 13 im/s au repos, 30 en action, 60 sans borne, 37 Mo de textures, page de 7,3 Mo.
+- Prototype 0.2.0, détail des matières pris hors de l'atlas : `exporter_matieres.py` relit le `maison.blend` d'une cuisson et écrit `matieres.bin`, un octet de rôle par sommet de `geometrie.bin`, retrouvé par sa clé (le maillage enregistré en fin de précalcul diffère de quelques sommets de celui exporté, ce qui décale l'ordre). `assembler.py --textures` embarque une texture de détail de 512 px par rôle (photo en niveaux de gris divisée par sa moyenne, raccord gardé). La page les range dans une texture tableau R8 répétée, projetée sur la face dominante en mètres du plan, et module l'albédo de l'atlas (`maison3d.reglage("uDetail", force)`). Coût : une lecture de texture de plus par pixel texturé, 2,8 Mo de mémoire graphique, page de 8,2 Mo. Sans `--textures` ni `matieres.bin`, la page reste celle de la 0.1.0.
 
 ## Dépôt (2026-11-30), sans changement de version
 

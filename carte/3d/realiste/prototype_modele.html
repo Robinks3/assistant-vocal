@@ -97,6 +97,9 @@ const G = lireGeometrie(octets(D.geometrie));
 const [mini, maxi] = G.ent.boite, ext = [0, 1, 2].map(i => maxi[i] - mini[i]);
 const n = G.ent.sommets;
 const position = new Float32Array(n * 3), normale = new Float32Array(n * 3), uv = new Float32Array(n * 2), genre = new Float32Array(n * 2);
+// matière de détail de chaque sommet (matieres.bin, facultatif) : 0 sans texture répétée
+const matiere = new Float32Array(n);
+if (D.matieres) { const m = octets(D.matieres); for (let i = 0; i < n; i++) matiere[i] = m[i]; }
 for (let i = 0; i < n; i++) {
   const v = versThree(G.pos, mini, ext, i * 3);
   position.set(v, i * 3);
@@ -110,6 +113,7 @@ geo.setAttribute("position", new T.BufferAttribute(position, 3));
 geo.setAttribute("normal", new T.BufferAttribute(normale, 3));
 geo.setAttribute("uv", new T.BufferAttribute(uv, 2));
 geo.setAttribute("genre", new T.BufferAttribute(genre, 2));
+geo.setAttribute("matiere", new T.BufferAttribute(matiere, 1));
 geo.setIndex(new T.BufferAttribute(G.idx, 1));
 geo.computeBoundingSphere();
 
@@ -155,14 +159,17 @@ const uniformes = {
   uCoupe: { value: 1.2 }, uSection: { value: new T.Color("#38B6FF") }, uLisere: { value: 1.2 },
   uBrillance: { value: 0.55 },
   uHaut: { value: G.ent.hauteur || 2.7 }, uFacade: { value: 0.08 },
+  // textures de détail répétées : une couche par rôle, taille réelle de la photo en mètres, force du grain
+  tDetail: { value: null }, uTailles: { value: Array.from({ length: 8 }, () => new T.Vector2(1, 1)) },
+  uDetail: { value: D.details ? 1.0 : 0.0 }, uCentre: { value: new T.Vector2(CX, CY) },
 };
 const matReel = new T.ShaderMaterial({
   uniforms: uniformes, side: T.DoubleSide,
   vertexShader: `
-    attribute vec2 genre;
-    varying vec2 vUv; varying vec3 vN; varying vec3 vP; flat varying int vGenre;
+    attribute vec2 genre; attribute float matiere;
+    varying vec2 vUv; varying vec3 vN; varying vec3 vP; flat varying int vGenre; flat varying int vMat;
     void main() {
-      vUv = uv; vN = normal; vGenre = int(genre.x + 0.5);
+      vUv = uv; vN = normal; vGenre = int(genre.x + 0.5); vMat = int(matiere + 0.5);
       vec4 w = modelMatrix * vec4(position, 1.0); vP = w.xyz;
       gl_Position = projectionMatrix * viewMatrix * w;
     }`,
@@ -175,7 +182,16 @@ const matReel = new T.ShaderMaterial({
     uniform vec3 uLC[MAXL], uLP[MAXL], uLE[MAXL];
     uniform vec2 uLT[MAXL];
     uniform vec3 uSection;
-    varying vec2 vUv; varying vec3 vN; varying vec3 vP; flat varying int vGenre;
+    uniform highp sampler2DArray tDetail;
+    uniform vec2 uTailles[8], uCentre;
+    uniform float uDetail;
+    varying vec2 vUv; varying vec3 vN; varying vec3 vP; flat varying int vGenre; flat varying int vMat;
+    // grain de la photo de la matière, projeté sur la face dominante en mètres du plan (même repère que Blender)
+    float grain(vec3 N) {
+      vec3 P = vec3(vP.x + uCentre.x, uCentre.y - vP.z, vP.y), n = abs(vec3(N.x, -N.z, N.y));
+      vec2 q = (n.z >= n.x && n.z >= n.y) ? P.xy : (n.x >= n.y ? P.yz : P.xz);
+      return texture(tDetail, vec3(q / uTailles[vMat], float(vMat))).r * 2.0;
+    }
     vec3 carte(vec2 tuile) {
       vec4 t = texture2D(tLum, (vUv + tuile) / uPlanche);
       return t.rgb * (t.a * uR);
@@ -197,6 +213,7 @@ const matReel = new T.ShaderMaterial({
         return; }
       vec3 alb = texture2D(tAlbedo, vUv).rgb;
       vec3 N = normalize(vN), V = normalize(cameraPosition - vP);
+      if (vMat > 0 && uDetail > 0.0) alb *= mix(1.0, grain(N), uDetail);
       // façades et flancs du socle : l'ambiance de la nuit et du jour y est atténuée, la maquette reste posée dans le noir
       float amb = (vGenre == 4 || vGenre == 2) ? uFacade : 1.0;
       vec3 E = carte(uTuileNuit) * uNuit + carte(uTuileJour) * uJour;
@@ -494,12 +511,33 @@ setInterval(() => {
 
 // ---------------------------------------------------------------- démarrage
 
+// textures de détail : JPEG en niveaux de gris, une couche R8 par rôle dans une texture tableau qui se répète
+async function texturesDetail(d) {
+  const c = d.cote, couches = d.roles.length, donnees = new Uint8Array(c * c * couches).fill(128);
+  const toile = document.createElement("canvas"); toile.width = toile.height = c;
+  const ctx = toile.getContext("2d", { willReadFrequently: true });
+  for (let k = 1; k < couches; k++) {
+    const bm = await bitmap(d.images[k - 1], "image/jpeg", { imageOrientation: "none", colorSpaceConversion: "none" });
+    ctx.drawImage(bm, 0, 0, c, c);
+    const px = ctx.getImageData(0, 0, c, c).data;
+    for (let i = 0; i < c * c; i++) donnees[k * c * c + i] = px[i * 4];
+    uniformes.uTailles.value[k].set(d.tailles[k - 1][0], d.tailles[k - 1][1]);
+  }
+  const t = new T.DataArrayTexture(donnees, c, c, couches);
+  t.format = T.RedFormat; t.type = T.UnsignedByteType; t.colorSpace = T.NoColorSpace;
+  t.wrapS = t.wrapT = T.RepeatWrapping; t.generateMipmaps = true;
+  t.minFilter = T.LinearMipmapLinearFilter; t.magFilter = T.LinearFilter;
+  t.anisotropy = Math.min(4, rendu.capabilities.getMaxAnisotropy()); t.needsUpdate = true;
+  return t;
+}
+
 (async () => {
   const [alb, lum] = await Promise.all([
     bitmap(D.albedo, "image/jpeg", {}),
     bitmap(D.lumieres_png, "image/png", { premultiplyAlpha: "none", colorSpaceConversion: "none" }),
   ]);
-  D.albedo = D.lumieres_png = D.geometrie = null;   // les chaînes base64 ne servent plus (environ 14 Mo de tas)
+  if (D.details) uniformes.tDetail.value = await texturesDetail(D.details);
+  D.albedo = D.lumieres_png = D.geometrie = D.matieres = D.details = null;   // les chaînes base64 ne servent plus (environ 14 Mo de tas)
   const ta = new T.Texture(alb);
   ta.colorSpace = T.SRGBColorSpace; ta.flipY = false; ta.anisotropy = Math.min(4, rendu.capabilities.getMaxAnisotropy());
   ta.generateMipmaps = true; ta.minFilter = T.LinearMipmapLinearFilter; ta.needsUpdate = true;
