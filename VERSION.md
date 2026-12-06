@@ -4,6 +4,17 @@ Journal du serveur (`poc/`) et de l'appli Home Assistant (`ha-app/`). L'appli An
 `android/VERSION.md`. La version s'affiche au démarrage du serveur et dans les capacités annoncées aux
 satellites.
 
+## Dépôt (2026-12-06), prototype de la vue 3D réaliste 0.1.0, sans changement de version du serveur
+
+Phase de design, rien n'est branché dans l'appli ni dans le client web. Dossier `carte/3d/realiste/` :
+- `preparer.py` : lit le plan de la configuration (pièces, meubles, lampes, et la nouvelle liste facultative `fenetres` de `meubles.json`) et écrit `genere/realiste/scene.json` : murs, linteaux, plinthes, fenêtres, forme et matière de chaque meuble déduites de son nom (clés facultatives `forme` et `matiere`), lampes.
+- `cuire_blender.py` : construit l'appartement dans Blender 4.5 (murs réunis et percés aux fenêtres, socle, seuils, chambranles, appuis, meubles détaillés et biseautés, luminaires), matières procédurales, un seul atlas UV, puis précalcule avec Cycles l'albédo (occlusion ambiante fine comprise) et une carte de lumière RGBM par lampe allumée seule en blanc, plus une de nuit et une de jour. Sorties : `geometrie.bin`, `albedo.jpg`, `lumieres.png`, `lumieres.json`. Cycles en OptiX, CUDA ou HIP.
+- `assembler.py` et `prototype_modele.html` : prototype autonome (three.js, géométrie et images embarqués, aucun réseau) qui recompose la couleur finale, albédo x (base + somme des cartes x couleur de la lampe x luminosité), avec les vraies couleurs de Home Assistant, reflets des lampes sur les sols, plan bleu en fil de fer, rotation, mesures de cadence.
+- `serveur_essai.py` : serveur d'essai sur 127.0.0.1 (prototype, mesures de la tablette, captures des planches, avis en un clic).
+- Rendu repris sur le mode réaliste du tableau de bord XLLR8 : habillage déduit du plan (tapis sous le canapé, la table et les lits, chaises autour de la table, une seule devant un bureau, plante à côté des fenêtres des pièces de vie), parquet plus sombre, liseré cyan sur la tranche des murs coupés, façades repérées (genre 4) et éclairées sans la teinte bleue du ciel, cadres, pilier et haut des suspensions coupés avec les murs, plafonniers masqués quand les murs sont coupés.
+- Cartes de lumière débruitées par OIDN dans le compositeur de Blender (`--debruit 1`, par défaut). Traits du plan bleu classés par catégorie (mur, meuble, sol, lampe, porte, un octet par trait en fin de `geometrie.bin`) et arcs de débattement des portes.
+- Mesuré sur la Tab S6 (Chrome, Adreno 640, toile 1422x678 à 1,25) : chargement 1,3 s, 13 im/s au repos, 30 en action, 60 sans borne, 37 Mo de textures, page de 7,3 Mo.
+
 ## Dépôt (2026-11-30), sans changement de version
 
 - Dependabot retiré (`.github/dependabot.yml` supprimé) : les dépendances se montent à la main.

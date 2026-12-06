@@ -1,0 +1,539 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Vue 3D réaliste, prototype</title>
+<!-- Modèle du prototype : assembler.py remplace les marqueurs et écrit prototype.html. Page autonome : three.js, la
+     géométrie et les cartes de lumière y sont embarqués, aucun accès réseau (sauf l'envoi des mesures avec ?mesure=1,
+     vers le petit serveur d'essai qui la sert). -->
+<style>
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; color: #9A9A9A;
+    font-family: system-ui, "Segoe UI", Roboto, sans-serif; -webkit-user-select: none; user-select: none; }
+  canvas { display: block; touch-action: none; }
+  #scene { position: fixed; inset: 0; }
+  #panneau { position: fixed; top: 12px; right: 12px; width: 268px; max-height: calc(100% - 24px); overflow: auto;
+    background: rgba(14, 14, 16, 0.9); border: 1px solid #26262A; border-radius: 12px; padding: 10px 10px 8px;
+    font-size: 13px; box-sizing: border-box; }
+  #panneau.cache, #stats.cache, #version.cache { display: none; }
+  #panneau h2 { font-size: 11px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; color: #5E5E62; margin: 12px 2px 6px; }
+  #panneau h2:first-child { margin-top: 2px; }
+  .ligne { display: grid; grid-template-columns: 18px 1fr 34px 64px; align-items: center; gap: 6px; padding: 3px 2px; }
+  .ligne label { color: #D2D2D2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .ligne input[type=color] { width: 34px; height: 22px; padding: 0; border: 1px solid #333; border-radius: 6px; background: none; }
+  .ligne input[type=range] { width: 64px; }
+  .choix { display: flex; flex-wrap: wrap; gap: 6px; }
+  .choix button { flex: 1 1 auto; padding: 6px 8px; border: 1px solid #2A2A2E; border-radius: 8px; background: #141416;
+    color: #D2D2D2; font: inherit; cursor: pointer; }
+  .choix button.actif { border-color: #F0B070; color: #F0B070; }
+  .reglage { display: grid; grid-template-columns: 92px 1fr; align-items: center; gap: 8px; padding: 3px 2px; }
+  #stats { position: fixed; left: 12px; bottom: 10px; font: 11px/1.45 ui-monospace, Consolas, monospace; color: #6E6E72;
+    white-space: pre; pointer-events: none; }
+  #version { position: fixed; left: 12px; top: 10px; font-size: 11px; color: #4A4A4E; pointer-events: none; }
+</style>
+</head>
+<body>
+<div id="scene"></div>
+<div id="version">Prototype vue 3D réaliste v{{VERSION}}, cuisson du {{DATE}}</div>
+<div id="stats"></div>
+<div id="panneau">
+  <h2>Vue</h2>
+  <div class="choix" id="modes">
+    <button data-mode="realiste">Réaliste</button>
+    <button data-mode="plan">Plan bleu</button>
+  </div>
+  <h2>Ambiance</h2>
+  <div class="choix" id="scenes">
+    <button data-scene="soir">Soir</button>
+    <button data-scene="jour">Jour</button>
+    <button data-scene="couleur">Une lampe en couleur</button>
+    <button data-scene="eteint">Tout éteint</button>
+  </div>
+  <div class="reglage"><span>Jour</span><input id="jour" type="range" min="0" max="1" step="0.01" value="0"></div>
+  <div class="reglage"><span>Exposition</span><input id="expo" type="range" min="0.2" max="3" step="0.01" value="1"></div>
+  <div class="reglage"><span>Hauteur murs</span><input id="murs" type="range" min="0.3" max="2.7" step="0.05" value="1.2"></div>
+  <div class="reglage"><span>Rotation</span><input id="rot" type="range" min="0" max="1" step="1" value="1"></div>
+  <h2>Lampes</h2>
+  <div id="lampes"></div>
+</div>
+<script>(function(){"use strict";
+/*THREE*/
+})();</script>
+<script>
+"use strict";
+const D = /*DONNEES*/;
+const T = THREE;
+const params = new URLSearchParams(location.search);
+const t0 = performance.now();
+const MESURES = { chargement_ms: 0, images: [], tailles: D.tailles };
+
+// ---------------------------------------------------------------- décodage
+
+function octets(b64) {
+  const s = atob(b64), u = new Uint8Array(s.length);
+  for (let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i);
+  return u;
+}
+// geometrie.bin (voir cuire_blender.py, ecrire_geometrie)
+function lireGeometrie(u8) {
+  const dv = new DataView(u8.buffer);
+  const lj = dv.getUint32(8, true);
+  const ent = JSON.parse(new TextDecoder().decode(u8.subarray(12, 12 + lj)));
+  let p = 12 + lj;
+  const n = ent.sommets, ni = ent.indices, nt = ent.traits;
+  const tranche = (Type, nb, taille) => { const a = new Type(u8.buffer.slice(p, p + nb * taille)); p += nb * taille; return a; };
+  const pos = tranche(Uint16Array, n * 3, 2), nor = tranche(Int8Array, n * 4, 1), uv = tranche(Uint16Array, n * 2, 2);
+  const go = tranche(Uint8Array, n * 2, 1), idx = tranche(Uint32Array, ni, 4), tr = tranche(Uint16Array, nt * 6, 2);
+  return { ent, pos, nor, uv, go, idx, tr };
+}
+const E = D.emprise, CX = (E.xmin + E.xmax) / 2, CY = (E.ymin + E.ymax) / 2;
+
+function versThree(q, mini, ext, i) {
+  const x = mini[0] + q[i] / 65535 * ext[0], y = mini[1] + q[i + 1] / 65535 * ext[1], z = mini[2] + q[i + 2] / 65535 * ext[2];
+  return [x - CX, z, -(y - CY)];
+}
+
+const G = lireGeometrie(octets(D.geometrie));
+const [mini, maxi] = G.ent.boite, ext = [0, 1, 2].map(i => maxi[i] - mini[i]);
+const n = G.ent.sommets;
+const position = new Float32Array(n * 3), normale = new Float32Array(n * 3), uv = new Float32Array(n * 2), genre = new Float32Array(n * 2);
+for (let i = 0; i < n; i++) {
+  const v = versThree(G.pos, mini, ext, i * 3);
+  position.set(v, i * 3);
+  const nx = G.nor[i * 4] / 127, ny = G.nor[i * 4 + 1] / 127, nz = G.nor[i * 4 + 2] / 127;
+  normale[i * 3] = nx; normale[i * 3 + 1] = nz; normale[i * 3 + 2] = -ny;
+  uv[i * 2] = G.uv[i * 2] / 65535; uv[i * 2 + 1] = G.uv[i * 2 + 1] / 65535;
+  genre[i * 2] = G.go[i * 2]; genre[i * 2 + 1] = G.go[i * 2 + 1];
+}
+const geo = new T.BufferGeometry();
+geo.setAttribute("position", new T.BufferAttribute(position, 3));
+geo.setAttribute("normal", new T.BufferAttribute(normale, 3));
+geo.setAttribute("uv", new T.BufferAttribute(uv, 2));
+geo.setAttribute("genre", new T.BufferAttribute(genre, 2));
+geo.setIndex(new T.BufferAttribute(G.idx, 1));
+geo.computeBoundingSphere();
+
+// traits du plan bleu
+const nt = G.ent.traits, trPos = new Float32Array(nt * 6);
+for (let i = 0; i < nt * 2; i++) trPos.set(versThree(G.tr, mini, ext, i * 3), i * 3);
+const geoTraits = new T.BufferGeometry();
+geoTraits.setAttribute("position", new T.BufferAttribute(trPos, 3));
+
+// ---------------------------------------------------------------- rendu
+
+const rendu = new T.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
+const PR = Math.min(window.devicePixelRatio || 1, +(params.get("pr") || 0) > 0 ? +params.get("pr") : 1.5);
+rendu.setPixelRatio(PR);
+rendu.outputColorSpace = T.SRGBColorSpace;
+rendu.toneMapping = T.AgXToneMapping;
+rendu.toneMappingExposure = 1.0;
+document.getElementById("scene").appendChild(rendu.domElement);
+const scene = new T.Scene();
+const camera = new T.PerspectiveCamera(38, 1, 0.1, 200);
+
+// textures : décodées depuis des octets embarqués (createImageBitmap, sans réseau ni worker). Les cartes de lumière
+// sont en RGBM : l'alpha porte l'échelle, il ne doit pas être prémultiplié au décodage.
+async function bitmap(b64, type, opts) {
+  const t = performance.now();
+  const bm = await createImageBitmap(new Blob([octets(b64)], { type }), { imageOrientation: "flipY", ...opts });
+  MESURES.images.push({ type, ms: Math.round(performance.now() - t), l: bm.width, h: bm.height });
+  return bm;
+}
+
+const MAXL = 16;
+const uniformes = {
+  tAlbedo: { value: null }, tLum: { value: null },
+  uPlanche: { value: new T.Vector2(D.lumieres.colonnes, D.lumieres.rangees) },
+  uR: { value: D.lumieres.plage_rgbm },
+  uTuileNuit: { value: new T.Vector2() }, uTuileJour: { value: new T.Vector2() },
+  uNuit: { value: 1 }, uJour: { value: 0 },
+  uN: { value: 0 },
+  uLC: { value: Array.from({ length: MAXL }, () => new T.Vector3()) },
+  uLT: { value: Array.from({ length: MAXL }, () => new T.Vector2()) },
+  uLP: { value: Array.from({ length: MAXL }, () => new T.Vector3()) },
+  uLE: { value: Array.from({ length: MAXL }, () => new T.Vector3()) },
+  uCoupe: { value: 1.2 }, uSection: { value: new T.Color("#38B6FF") }, uLisere: { value: 1.2 },
+  uBrillance: { value: 0.55 },
+  uHaut: { value: G.ent.hauteur || 2.7 }, uFacade: { value: 0.08 },
+};
+const matReel = new T.ShaderMaterial({
+  uniforms: uniformes, side: T.DoubleSide,
+  vertexShader: `
+    attribute vec2 genre;
+    varying vec2 vUv; varying vec3 vN; varying vec3 vP; flat varying int vGenre;
+    void main() {
+      vUv = uv; vN = normal; vGenre = int(genre.x + 0.5);
+      vec4 w = modelMatrix * vec4(position, 1.0); vP = w.xyz;
+      gl_Position = projectionMatrix * viewMatrix * w;
+    }`,
+  fragmentShader: `
+    #define MAXL ${MAXL}
+    uniform sampler2D tAlbedo, tLum;
+    uniform vec2 uPlanche, uTuileNuit, uTuileJour;
+    uniform float uR, uNuit, uJour, uCoupe, uBrillance, uHaut, uFacade, uLisere;
+    uniform int uN;
+    uniform vec3 uLC[MAXL], uLP[MAXL], uLE[MAXL];
+    uniform vec2 uLT[MAXL];
+    uniform vec3 uSection;
+    varying vec2 vUv; varying vec3 vN; varying vec3 vP; flat varying int vGenre;
+    vec3 carte(vec2 tuile) {
+      vec4 t = texture2D(tLum, (vUv + tuile) / uPlanche);
+      return t.rgb * (t.a * uR);
+    }
+    void main() {
+      // murs, façades et tout ce qui s'y accroche sont coupés à la hauteur choisie, les plafonniers disparaissent
+      // avec le plafond dès que les murs sont coupés
+      if ((vGenre == 1 || vGenre == 4) && vP.y > uCoupe) discard;
+      if (vGenre >= 10 && uCoupe < uHaut - 0.05 && vP.y > uHaut - 0.2) discard;
+      // tranche des murs coupés : liseré lumineux (l'intérieur du mur vu par la coupe, plus le haut des faces)
+      bool coupe = (vGenre == 1 || vGenre == 4) && uCoupe < uHaut - 0.05;
+      if (!gl_FrontFacing && !(vGenre == 1 || vGenre == 4)) { gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+        return; }
+      if (!gl_FrontFacing || (coupe && vP.y > uCoupe - 0.012)) { gl_FragColor = vec4(uSection * uLisere, 1.0);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+        return; }
+      vec3 alb = texture2D(tAlbedo, vUv).rgb;
+      vec3 N = normalize(vN), V = normalize(cameraPosition - vP);
+      // façades et flancs du socle : l'ambiance de la nuit et du jour y est atténuée, la maquette reste posée dans le noir
+      float amb = (vGenre == 4 || vGenre == 2) ? uFacade : 1.0;
+      vec3 E = carte(uTuileNuit) * uNuit + carte(uTuileJour) * uJour;
+      if (amb < 1.0) E = vec3(dot(E, vec3(0.2126, 0.7152, 0.0722))) * amb;   // sans la teinte bleue du ciel
+      vec3 S = vec3(0.0);
+      // reflet des lampes : seulement sur les surfaces horizontales tournées vers le haut (sols, plans, dessus)
+      float lisse = smoothstep(0.85, 0.97, N.y) * uBrillance;
+      for (int i = 0; i < MAXL; i++) {
+        if (i >= uN) break;
+        vec3 l = carte(uLT[i]) * uLC[i];
+        E += l;
+        if (lisse > 0.0) {
+          vec3 L = normalize(uLP[i] - vP), Hh = normalize(L + V);
+          float nh = max(dot(N, Hh), 0.0);
+          float fres = 0.04 + 0.96 * pow(1.0 - max(dot(V, Hh), 0.0), 5.0);
+          S += l * (pow(nh, 60.0) * 8.0 * fres);
+        }
+      }
+      vec3 c = alb * E + S * lisse;
+      // diffuseur ou abat-jour d'une lampe allumée : il brille de sa couleur
+      if (vGenre >= 10) {
+        int k = vGenre - 10;
+        for (int i = 0; i < MAXL; i++) { if (i >= uN) break; if (int(uLE[i].x + 0.5) == k) c += uLE[i].y * uLC[i] / max(uLE[i].z, 1e-4); }
+      }
+      gl_FragColor = vec4(c, 1.0);
+      #include <tonemapping_fragment>
+      #include <colorspace_fragment>
+    }`,
+});
+matReel.toneMapped = true;
+const maison = new T.Mesh(geo, matReel);
+scene.add(maison);
+
+// plan bleu : faces noires qui cachent les traits de l'arrière, traits bleus coupés à la hauteur des murs
+const matMasque = new T.ShaderMaterial({
+  uniforms: { uCoupe: uniformes.uCoupe },
+  vertexShader: `attribute vec2 genre; varying float vH; flat varying int vG;
+    void main(){ vG = int(genre.x + 0.5); vec4 w = modelMatrix * vec4(position,1.0); vH = w.y; gl_Position = projectionMatrix * viewMatrix * w; }`,
+  fragmentShader: `uniform float uCoupe; varying float vH; flat varying int vG;
+    void main(){ if ((vG == 1 || vG == 4) && vH > uCoupe) discard; gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0); }`,
+  polygonOffset: true, polygonOffsetFactor: 1.5, polygonOffsetUnits: 2, side: T.DoubleSide,
+});
+const matTraits = new T.ShaderMaterial({
+  uniforms: { uCoupe: uniformes.uCoupe, uCouleur: { value: new T.Color("#5CC4FF") }, uOpacite: { value: 1.0 } },
+  vertexShader: `varying float vH; void main(){ vec4 w = modelMatrix * vec4(position,1.0); vH = w.y; gl_Position = projectionMatrix * viewMatrix * w; }`,
+  fragmentShader: `uniform float uCoupe, uOpacite; uniform vec3 uCouleur; varying float vH;
+    void main(){ if (vH > uCoupe + 0.002) discard; gl_FragColor = vec4(uCouleur * uOpacite, 1.0); }`,
+  transparent: false, toneMapped: false,
+});
+const masque = new T.Mesh(geo, matMasque);
+const traits = new T.LineSegments(geoTraits, matTraits);
+masque.visible = traits.visible = false;
+scene.add(masque, traits);
+
+// ---------------------------------------------------------------- lampes
+
+function kelvin(k) {
+  const t = k / 100; let r, g, b;
+  if (t <= 66) { r = 255; g = 99.47 * Math.log(t) - 161.12; b = t <= 19 ? 0 : 138.52 * Math.log(t - 10) - 305.04; }
+  else { r = 329.7 * Math.pow(t - 60, -0.1332); g = 288.12 * Math.pow(t - 60, -0.0755); b = 255; }
+  const c = v => Math.max(0, Math.min(255, v)) / 255;
+  return new T.Color().setRGB(c(r), c(g), c(b), T.SRGBColorSpace);
+}
+const CHAUD = 2700;
+const PUISSANCE = { suspension: 2.0, plafonnier: 1.4, lampe: 0.6 };
+const tuile = nom => {
+  const c = D.lumieres.cartes.find(x => x.nom === nom);
+  if (!c) return null;
+  return { pos: new T.Vector2(c.tuile % D.lumieres.colonnes, Math.floor(c.tuile / D.lumieres.colonnes)), echelle: c.echelle };
+};
+const lampes = D.lampes.map((l, i) => {
+  const [x, y, z] = l.xyz;
+  const halo = new T.Sprite(new T.SpriteMaterial({ map: textureHalo(), color: 0xffffff, transparent: true, opacity: 0,
+    blending: T.AdditiveBlending, depthWrite: false, toneMapped: false }));
+  halo.position.set(x - CX, z, -(y - CY));
+  halo.scale.setScalar(l.type === "lampe" ? 0.55 : 0.75);
+  scene.add(halo);
+  return { ...l, index: i, on: false, niveau: 1, couleur: kelvin(CHAUD), tuile: tuile(l.entite), halo, affiche: 0 };
+});
+function textureHalo() {
+  const c = document.createElement("canvas"); c.width = c.height = 128;
+  const g = c.getContext("2d"), d = g.createRadialGradient(64, 64, 0, 64, 64, 64);
+  d.addColorStop(0, "rgba(255,255,255,1)"); d.addColorStop(0.12, "rgba(255,255,255,0.6)");
+  d.addColorStop(0.4, "rgba(255,255,255,0.12)"); d.addColorStop(1, "rgba(255,255,255,0)");
+  g.fillStyle = d; g.fillRect(0, 0, 128, 128);
+  const t = new T.CanvasTexture(c); t.colorSpace = T.SRGBColorSpace; return t;
+}
+const bases = { nuit: tuile("base_nuit"), jour: tuile("base_jour") };
+let jour = 0, expoNuit = +(params.get("expo") || 0.9), expoJour = +(params.get("expo") || 3.0), mode = "realiste";
+// part de la lumière de nuit (ciel par les fenêtres) : l'appartement éteint reste lisible sans être éclairé
+let ambianceNuit = +(params.get("nuit") || 30);
+// la luminosité perçue suit à peu près le carré de la consigne de HA : 50 % donne un quart de la lumière
+const courbe = b => b * b;
+
+function majUniformes() {
+  if (bases.nuit) { uniformes.uTuileNuit.value.copy(bases.nuit.pos); uniformes.uNuit.value = bases.nuit.echelle * ambianceNuit * (1 - jour); }
+  if (bases.jour) { uniformes.uTuileJour.value.copy(bases.jour.pos); uniformes.uJour.value = bases.jour.echelle * 0.6 * jour; }
+  let k = 0;
+  for (const l of lampes) {
+    if (l.affiche <= 0.001 || !l.tuile || k >= MAXL) continue;
+    const f = l.tuile.echelle * PUISSANCE[l.type] * l.affiche;
+    const c = l.couleur;
+    uniformes.uLC.value[k].set(c.r * f, c.g * f, c.b * f);
+    uniformes.uLT.value[k].copy(l.tuile.pos);
+    uniformes.uLP.value[k].copy(l.halo.position);
+    // genre du diffuseur, force de la lueur, échelle (pour revenir à la couleur seule)
+    uniformes.uLE.value[k].set(l.index, 1.6 * l.affiche, l.tuile.echelle * PUISSANCE[l.type]);
+    k++;
+  }
+  uniformes.uN.value = k;
+  rendu.toneMappingExposure = expoNuit * (1 - jour) + expoJour * jour;
+}
+
+// ---------------------------------------------------------------- caméra
+
+// même angle de vue que la page actuelle (ANGLE_FIXE -31,5 degrés, phi 0,92) pour comparer les planches
+const centre = new T.Vector3(0, +(params.get("cible") || 0), 0);
+const cam = { azimut: +(params.get("azimut") || -31.5) * Math.PI / 180, elevation: +(params.get("elevation") || 37.3) * Math.PI / 180,
+              distance: +(params.get("distance") || 0), cible: new T.Vector3(), tourne: params.get("rotation") !== "0" };
+// distance de la vue d'ensemble, même règle que vueEnsemble() de la page actuelle
+function distanceEnsemble() {
+  const w = E.xmax - E.xmin, h = E.ymax - E.ymin, asp = innerWidth / innerHeight;
+  const f = Math.tan(T.MathUtils.degToRad(camera.fov / 2));
+  return (1.05 * Math.max(h / 2 / f, w / 2 / f / asp) + 3) / (+(params.get("cadre") || 1));
+}
+function placerCamera() {
+  const d = cam.distance, ce = Math.cos(cam.elevation);
+  camera.position.set(centre.x + d * ce * Math.sin(cam.azimut), centre.y + d * Math.sin(cam.elevation), centre.z + d * ce * Math.cos(cam.azimut));
+  camera.lookAt(centre);
+}
+function taille() {
+  rendu.setSize(innerWidth, innerHeight);
+  if (!+(params.get("distance") || 0)) cam.distance = distanceEnsemble();
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+  demander();
+}
+addEventListener("resize", taille);
+let glisse = null;
+rendu.domElement.addEventListener("pointerdown", e => { glisse = { x: e.clientX, y: e.clientY, a: cam.azimut, el: cam.elevation }; rendu.domElement.setPointerCapture(e.pointerId); });
+rendu.domElement.addEventListener("pointermove", e => {
+  if (!glisse) return;
+  cam.azimut = glisse.a - (e.clientX - glisse.x) * 0.006;
+  cam.elevation = Math.max(0.25, Math.min(1.45, glisse.el + (e.clientY - glisse.y) * 0.004));
+  demander(true);
+});
+rendu.domElement.addEventListener("pointerup", () => { glisse = null; });
+rendu.domElement.addEventListener("wheel", e => { cam.distance = Math.max(5, Math.min(30, cam.distance * (1 + e.deltaY * 0.001))); demander(true); }, { passive: true });
+
+// ---------------------------------------------------------------- boucle (cadence bornée comme sur l'accueil)
+
+let cadenceRepos = +(params.get("ips") || 12), cadenceAction = 30, actionJusqua = 0, dernier = 0, demande = true;
+const libre = params.get("libre") === "1";
+const temps = [];
+function demander(action) { demande = true; if (action) actionJusqua = performance.now() + 1200; }
+function boucle(t) {
+  requestAnimationFrame(boucle);
+  const action = t < actionJusqua || lampes.some(l => Math.abs(l.affiche - (l.on ? l.niveau : 0)) > 0.002);
+  const ips = libre ? 1000 : (action ? cadenceAction : cadenceRepos);
+  if (!libre && t - dernier < 1000 / ips - 2) return;
+  if (!cam.tourne && !action && !demande) return;
+  const dt = Math.min(0.1, (t - dernier) / 1000);
+  dernier = t;
+  if (cam.tourne && !glisse) cam.azimut += dt * 2 * Math.PI / 90;
+  for (const l of lampes) {
+    const cible = l.on ? l.niveau : 0;
+    l.affiche += (cible - l.affiche) * Math.min(1, dt * 5);
+    if (Math.abs(cible - l.affiche) < 0.002) l.affiche = cible;
+    l.halo.material.opacity = mode === "realiste" ? Math.min(1, l.affiche * 1.4) * 0.75 : 0;
+    l.halo.material.color.copy(l.couleur);
+  }
+  majUniformes();
+  placerCamera();
+  const a = performance.now();
+  rendu.render(scene, camera);
+  temps.push({ t, cpu: performance.now() - a });
+  if (temps.length > 240) temps.shift();
+  demande = false;
+}
+
+// ---------------------------------------------------------------- interface `maison3d` (sous-ensemble de la page actuelle)
+
+function etatDepuisHA(l, e) {
+  if (typeof e === "boolean") e = { on: e };
+  if (typeof e === "string") e = { state: e };
+  const on = e.on ?? (e.state === "on");
+  l.on = !!on;
+  const a = e.attributes || {};
+  if (a.brightness != null) l.niveau = courbe(a.brightness / 255);
+  else if (e.niveau != null) l.niveau = e.niveau;
+  if (a.rgb_color) l.couleur = new T.Color().setRGB(a.rgb_color[0] / 255, a.rgb_color[1] / 255, a.rgb_color[2] / 255, T.SRGBColorSpace);
+  else if (a.color_temp_kelvin) l.couleur = kelvin(a.color_temp_kelvin);
+  else if (on && !e.garderCouleur) l.couleur = kelvin(CHAUD);
+}
+function cibles(entite) {
+  if (D.groupes[entite]) return D.groupes[entite].flatMap(cibles);
+  return lampes.filter(l => l.entite === entite);
+}
+window.maison3d = {
+  etat(entite, e) { cibles(entite).forEach(l => etatDepuisHA(l, e)); demander(true); majPanneau(); },
+  etats(x) { (Array.isArray(x) ? x.map(s => [s.entity_id, s]) : Object.entries(x)).forEach(([k, v]) => cibles(k).forEach(l => etatDepuisHA(l, v))); demander(true); majPanneau(); },
+  poser(x) { this.etats(x); lampes.forEach(l => l.affiche = l.on ? l.niveau : 0); demander(); },
+  jour(v) { jour = typeof v === "boolean" ? (v ? 1 : 0) : +v; document.getElementById("jour").value = jour; demander(); },
+  // réglage fin d'un uniforme du rendu (mise au point des planches) : reglage("uFacade", 0.2), reglage("uSection", "#2EA8FF")
+  reglage(nom, v) { const u = uniformes[nom]; if (!u) return null; if (typeof v === "string") u.value.set(v); else u.value = v; demander(); return v; },
+  murs(h) { uniformes.uCoupe.value = h; document.getElementById("murs").value = h; demander(); },
+  mode(m) { mode = m; maison.visible = m === "realiste"; masque.visible = traits.visible = m === "plan";
+    document.querySelectorAll("#modes button").forEach(b => b.classList.toggle("actif", b.dataset.mode === m)); demander(); },
+  rotation(v) { cam.tourne = !!v; document.getElementById("rot").value = v ? 1 : 0; demander(); },
+  ambiance(n) { ambianceNuit = n; demander(); },
+  exposition(n, j) { expoNuit = n; if (j != null) expoJour = j; demander(); },
+  cadence(repos, action) { cadenceRepos = repos; cadenceAction = action; },
+  lampes() { return lampes.map(l => ({ entite: l.entite, on: l.on, niveau: l.niveau, couleur: "#" + l.couleur.getHexString(T.SRGBColorSpace) })); },
+  mesures() { return mesurer(); },
+  // capture de la toile telle que rendue, envoyée au serveur d'essai (planches du canevas)
+  capturer(nom) {
+    majUniformes(); placerCamera(); rendu.render(scene, camera);
+    // toDataURL plutôt que toBlob : une page en arrière-plan ne rend jamais la main à toBlob
+    const u = rendu.domElement.toDataURL("image/png"), b = octets(u.split(",")[1]);
+    return fetch("/capture/" + nom, { method: "POST", body: b }).then(() => b.length);
+  },
+  version: () => D.version,
+};
+
+// scènes des planches
+const SCENES = {
+  eteint() { lampes.forEach(l => { l.on = false; }); maison3d.jour(0); },
+  soir() {
+    SCENES.eteint();
+    for (const e of D.planches.soir) maison3d.etat(e, { state: "on", attributes: { brightness: 230, color_temp_kelvin: 2700 } });
+  },
+  jour() { SCENES.eteint(); maison3d.jour(1); },
+  couleur() {
+    SCENES.eteint();
+    for (const e of D.planches.couleur_chaud) maison3d.etat(e, { state: "on", attributes: { brightness: 150, color_temp_kelvin: 2400 } });
+    maison3d.etat(D.planches.couleur, { state: "on", attributes: { brightness: 255, rgb_color: [255, 46, 140] } });
+  },
+};
+
+// ---------------------------------------------------------------- panneau
+
+const conteneur = document.getElementById("lampes");
+for (const l of lampes) {
+  const d = document.createElement("div"); d.className = "ligne";
+  d.innerHTML = `<input type="checkbox"><label></label><input type="color"><input type="range" min="0.02" max="1" step="0.01">`;
+  const [c, lab, col, r] = d.children;
+  lab.textContent = l.nom;
+  lab.title = l.entite;
+  c.onchange = () => { l.on = c.checked; demander(true); };
+  col.oninput = () => { l.couleur = new T.Color(col.value); demander(true); };
+  r.oninput = () => { l.niveau = courbe(+r.value); demander(true); };
+  l.ui = { c, col, r };
+  conteneur.appendChild(d);
+}
+function majPanneau() {
+  for (const l of lampes) { l.ui.c.checked = l.on; l.ui.col.value = "#" + l.couleur.getHexString(T.SRGBColorSpace); l.ui.r.value = Math.sqrt(l.niveau); }
+  document.querySelectorAll("#scenes button").forEach(b => b.classList.remove("actif"));
+}
+document.querySelectorAll("#modes button").forEach(b => b.onclick = () => maison3d.mode(b.dataset.mode));
+document.querySelectorAll("#scenes button").forEach(b => b.onclick = () => { SCENES[b.dataset.scene](); b.classList.add("actif"); });
+document.getElementById("jour").oninput = e => { jour = +e.target.value; demander(); };
+document.getElementById("expo").oninput = e => { expoNuit = expoJour = +e.target.value; demander(); };
+document.getElementById("murs").oninput = e => maison3d.murs(+e.target.value);
+document.getElementById("rot").oninput = e => maison3d.rotation(+e.target.value);
+if (params.get("panneau") === "0") ["panneau", "stats", "version"].forEach(id => document.getElementById(id).classList.add("cache"));
+
+// ---------------------------------------------------------------- mesures
+
+function mesurer() {
+  const t = temps.slice(-120);
+  const intervalles = t.slice(1).map((x, i) => x.t - t[i].t).sort((a, b) => a - b);
+  const moy = intervalles.reduce((a, b) => a + b, 0) / Math.max(1, intervalles.length);
+  const gl = rendu.getContext();
+  const dbg = gl.getExtension("WEBGL_debug_renderer_info");
+  return {
+    ...MESURES, ips: moy ? +(1000 / moy).toFixed(1) : 0,
+    ips_p5: intervalles.length ? +(1000 / intervalles[Math.floor(intervalles.length * 0.95)]).toFixed(1) : 0,
+    cpu_rendu_ms: +(t.reduce((a, b) => a + b.cpu, 0) / Math.max(1, t.length)).toFixed(2),
+    gpu: dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : "?",
+    toile: [rendu.domElement.width, rendu.domElement.height], pr: PR,
+    memoire: rendu.info.memory, appels: rendu.info.render.calls, triangles: rendu.info.render.triangles,
+    lampes_allumees: uniformes.uN.value, mode,
+    tas_js_mo: performance.memory ? +(performance.memory.usedJSHeapSize / 1048576).toFixed(1) : null,
+    textures_gpu_mo: +D.memoire_textures_mo.toFixed(1),
+  };
+}
+setInterval(() => {
+  if (params.get("panneau") === "0") return;
+  const m = mesurer();
+  document.getElementById("stats").textContent =
+    `${m.ips} im/s (5 % les plus lentes : ${m.ips_p5})  rendu CPU ${m.cpu_rendu_ms} ms\n` +
+    `chargement ${m.chargement_ms} ms  toile ${m.toile.join(" x ")}  ${m.triangles} triangles  ${m.lampes_allumees} lampes\n` +
+    `textures ${m.textures_gpu_mo} Mo  page ${(D.tailles.page / 1048576).toFixed(2)} Mo  ${m.gpu}`;
+}, 1000);
+
+// ---------------------------------------------------------------- démarrage
+
+(async () => {
+  const [alb, lum] = await Promise.all([
+    bitmap(D.albedo, "image/jpeg", {}),
+    bitmap(D.lumieres_png, "image/png", { premultiplyAlpha: "none", colorSpaceConversion: "none" }),
+  ]);
+  D.albedo = D.lumieres_png = D.geometrie = null;   // les chaînes base64 ne servent plus (environ 14 Mo de tas)
+  const ta = new T.Texture(alb);
+  ta.colorSpace = T.SRGBColorSpace; ta.flipY = false; ta.anisotropy = Math.min(4, rendu.capabilities.getMaxAnisotropy());
+  ta.generateMipmaps = true; ta.minFilter = T.LinearMipmapLinearFilter; ta.needsUpdate = true;
+  const tl = new T.Texture(lum);
+  tl.colorSpace = T.NoColorSpace; tl.flipY = false; tl.premultiplyAlpha = false;
+  tl.generateMipmaps = false; tl.minFilter = T.LinearFilter; tl.magFilter = T.LinearFilter; tl.needsUpdate = true;
+  uniformes.tAlbedo.value = ta; uniformes.tLum.value = tl;
+  maison3d.murs(+(params.get("murs") || 1.2));
+  maison3d.mode(params.get("mode") || "realiste");
+  maison3d.rotation(params.get("rotation") !== "0");
+  const sc = params.get("scene") || "soir";
+  if (SCENES[sc]) SCENES[sc]();
+  lampes.forEach(l => l.affiche = l.on ? l.niveau : 0);
+  taille();
+  rendu.compile(scene, camera);
+  rendu.render(scene, camera);
+  MESURES.chargement_ms = Math.round(performance.now() - t0);
+  requestAnimationFrame(boucle);
+  document.title = "pret";
+  if (params.get("mesure") === "1") {
+    // séquence de mesure : 8 s au repos (cadence de l'accueil), 8 s en action continue, 8 s sans borne
+    const pause = ms => new Promise(r => setTimeout(r, ms));
+    const res = { pret: mesurer() };
+    await pause(8000); res.repos = mesurer();
+    const fin = performance.now() + 8000;
+    const tic = setInterval(() => { maison3d.etat(D.planches.couleur, { state: "on", attributes: { brightness: 100 + Math.floor(Math.random() * 155), rgb_color: [255, Math.floor(Math.random() * 255), 140] } }); }, 400);
+    await pause(8000); res.action = mesurer(); clearInterval(tic);
+    cadenceRepos = cadenceAction = 1000; cam.tourne = true;
+    await pause(8000); res.libre = mesurer();
+    res.ua = navigator.userAgent;
+    fetch("/mesure", { method: "POST", body: JSON.stringify(res) }).catch(() => {});
+    document.title = "mesure finie";
+  }
+})();
+</script>
+</body>
+</html>
