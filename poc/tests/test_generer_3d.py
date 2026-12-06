@@ -148,7 +148,7 @@ def cuisson_factice(config, gros=False, lampes_cuites=None):
     d.mkdir(parents=True)
     lampes = [l["entite"] for l in json.loads((config / "carte" / "lampes.json").read_text(encoding="utf-8"))["lampes"]]
     haut = json.loads((config / "carte" / "meubles.json").read_text(encoding="utf-8"))["hauteur_plafond"]
-    entete = json.dumps({"sommets": 0, "indices": 0, "lampes": lampes if lampes_cuites is None else lampes_cuites,
+    entete = json.dumps({"sommets": 5, "indices": 0, "lampes": lampes if lampes_cuites is None else lampes_cuites,
                          "hauteur": haut}).encode("utf-8")
     entete += b" " * (-len(entete) % 4)
     (d / "geometrie.bin").write_bytes(b"MV3D" + (1).to_bytes(4, "little") + len(entete).to_bytes(4, "little") + entete + b"\x01\x02" * 50)
@@ -290,3 +290,49 @@ def test_r8_cuisson_perimee_ou_manifeste_incomplet_est_ignore(copie):
     (d / "lumieres.json").write_text("pas du json", encoding="utf-8")
     r = lancer(copie)
     assert r.returncode == 0 and "illisible" in r.stderr and donnees_page(copie) is None
+
+
+ROLES = ["", "parquet", "carrelage", "enduit", "tissu_canape", "linge", "tapis", "bois"]
+
+
+def grain_factice(d, sommets=5):
+    """matieres.bin (un octet par sommet) et grain/ au format 2.1."""
+    (d / "matieres.bin").write_bytes(bytes([1, 2, 3, 0, 7])[:sommets] + b"\x00" * max(0, sommets - 5))
+    g = d / "grain"
+    g.mkdir(exist_ok=True)
+    for r in ROLES[1:]:
+        (g / f"{r}.jpg").write_bytes(JPEG)
+    (g / "grain.json").write_text(json.dumps({"roles": ROLES, "cote": 512, "tailles": [[1.0, 1.0]] * 7}), encoding="utf-8")
+
+
+def test_r9_le_grain_facultatif_est_range_avec_les_matieres(copie):
+    d = cuisson_factice(copie)
+    assert lancer(copie).returncode == 0 and donnees_page(copie)["grain"] is None
+    grain_factice(d)
+    r = lancer(copie)
+    assert r.returncode == 0, r.stderr
+    desc = donnees_page(copie)
+    assert desc["grain"] == {"roles": ROLES, "cote": 512, "tailles": [[1.0, 1.0]] * 7}
+    assert {"matieres"} | {"grain_" + x for x in ROLES[1:]} <= set(desc["morceaux"])
+
+
+def test_r10_grain_incoherent_ou_illisible_laisse_la_page_sans_grain(copie):
+    d = cuisson_factice(copie)
+    grain_factice(d)
+    # matieres.bin d'un autre plan : le rendu réaliste reste, sans grain
+    (d / "matieres.bin").write_bytes(b"\x01" * 9)
+    r = lancer(copie)
+    assert r.returncode == 0 and "grain ignoré" in r.stderr
+    desc = donnees_page(copie)
+    assert desc and desc["grain"] is None and "matieres" not in desc["morceaux"]
+    # une image de grain qui n'est pas un JPEG, puis un grain.json illisible
+    (d / "matieres.bin").write_bytes(bytes([1, 2, 3, 0, 7]))
+    (d / "grain" / "bois.jpg").write_bytes(b"GIF89a")
+    r = lancer(copie)
+    assert "grain ignoré" in r.stderr and donnees_page(copie)["grain"] is None
+    (d / "grain" / "bois.jpg").write_bytes(JPEG)
+    (d / "grain" / "grain.json").write_text("pas du json", encoding="utf-8")
+    assert "grain ignoré" in lancer(copie).stderr and donnees_page(copie)["grain"] is None
+    # sans le dossier grain/
+    shutil.rmtree(d / "grain")
+    assert "grain ignoré" in lancer(copie).stderr and donnees_page(copie)

@@ -9,7 +9,9 @@ satellites.
 `carte/3d/generer_3d.py` range la cuisson de `carte/realiste/` de la configuration en morceaux `.js` de 3 Mo au plus
 (`genere/android/maison3d/realiste/`) et `vue3d_modele.html` la charge, avec repli sur les pavés sans cuisson, dans
 le client web, avec `?realiste=0` ou si le GPU refuse. Appli Android 0.56.0 (voir `android/VERSION.md`), serveur
-inchangé. Tests : `test_generer_3d.py` (rangement, repli, nettoyage, sortie identique, scripts lisibles par node).
+inchangé. Format 2.1 de la cuisson : grain répété des matières (`matieres.bin`, `grain/`, facultatifs) et ciel de jour venu d'en haut
+(`uCiel`, `maison3d.reglage`). Tests : `test_generer_3d.py` (rangement, repli, nettoyage, sortie identique, scripts lisibles par node,
+cuisson périmée, grain facultatif).
 
 ## Dépôt (2026-12-06), prototype de la vue 3D réaliste 0.2.0, sans changement de version du serveur
 

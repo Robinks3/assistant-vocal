@@ -262,6 +262,34 @@ def type_image(octets):
     return None
 
 
+def preparer_grain(cuisson, sommets):
+    """Matières par sommet (matieres.bin) et textures de grain répétées (grain/), facultatives, format 2.1. Renvoie
+    ({nom: octets}, descripteur) ou ({}, None) : sans l'un ou l'autre, ou s'ils ne correspondent pas à la géométrie, la
+    page n'applique aucun grain et reste correcte."""
+    mat = cuisson / "matieres.bin"
+    if not mat.is_file():
+        return {}, None
+    donnees = mat.read_bytes()
+    if len(donnees) != sommets:
+        print(f"grain ignoré : matieres.bin porte {len(donnees)} octets pour {sommets} sommets (cuisson d'un autre plan)", file=sys.stderr)
+        return {}, None
+    try:
+        g = json.loads((cuisson / "grain" / "grain.json").read_text(encoding="utf-8"))
+        roles, cote, tailles = g["roles"], int(g["cote"]), g["tailles"]
+        assert len(roles) == 8 and len(tailles) == 7 and 8 <= cote <= 2048 and max(donnees) < len(roles)
+        assert all(isinstance(r, str) and re.fullmatch(r"[a-z_]+", r) for r in roles[1:])
+        assert all(len(t) == 2 and 0.01 < t[0] < 100 and 0.01 < t[1] < 100 for t in tailles)
+        images = {}
+        for r in roles[1:]:
+            octets = (cuisson / "grain" / f"{r}.jpg").read_bytes()
+            assert type_image(octets) == "image/jpeg"
+            images["grain_" + r] = octets
+    except (OSError, ValueError, KeyError, TypeError, AssertionError):
+        print("grain ignoré : grain/ absent, illisible ou incomplet (format 2.1 attendu)", file=sys.stderr)
+        return {}, None
+    return {"matieres": donnees, **images}, {"roles": roles, "cote": cote, "tailles": tailles}
+
+
 MAX_LAMPES = 32  # nombre de lampes que la page sait cumuler (MAXL dans vue3d_modele.html)
 
 
@@ -306,10 +334,13 @@ def preparer_realiste(cuisson, sortie, lampes=None, hauteur=None):
     if None in types.values():
         print("rendu réaliste ignoré : image de cuisson inconnue (PNG ou JPEG attendu)", file=sys.stderr)
         return None
+    optionnels, grain = preparer_grain(cuisson, entete.get("sommets"))
+    lus.update(optionnels)
     empreinte = hashlib.sha256()
     for nom in sorted(lus):
         empreinte.update(lus[nom])
     empreinte.update(json.dumps(manifeste, sort_keys=True).encode("utf-8"))
+    empreinte.update(json.dumps(grain, sort_keys=True).encode("utf-8"))
     sortie.mkdir(parents=True, exist_ok=True)
     cle = empreinte.hexdigest()[:8]
     morceaux = {}
@@ -321,7 +352,7 @@ def preparer_realiste(cuisson, sortie, lampes=None, hauteur=None):
             (sortie / fichier).write_text(
                 f'window.__realiste&&window.__realiste("{nom}",{rang},"{texte[debut:debut + MORCEAU]}","{cle}");\n', encoding="ascii")
             morceaux[nom].append(f"{sortie.name}/{fichier}")
-    return {"cuisson": cle, "lumieres": manifeste, "morceaux": morceaux, "types": types,
+    return {"cuisson": cle, "lumieres": manifeste, "morceaux": morceaux, "types": types, "grain": grain,
             "octets": {n: len(o) for n, o in lus.items()}}
 
 
