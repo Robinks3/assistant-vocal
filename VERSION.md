@@ -13,6 +13,7 @@ Phase de design, rien n'est branché dans l'appli ni dans le client web. Dossier
 - `serveur_essai.py` : serveur d'essai sur 127.0.0.1 (prototype, mesures de la tablette, captures des planches, avis en un clic).
 - Rendu repris sur le mode réaliste du tableau de bord XLLR8 : habillage déduit du plan (tapis sous le canapé, la table et les lits, chaises autour de la table, une seule devant un bureau, plante à côté des fenêtres des pièces de vie), parquet plus sombre, liseré cyan sur la tranche des murs coupés, façades repérées (genre 4) et éclairées sans la teinte bleue du ciel, cadres, pilier et haut des suspensions coupés avec les murs, plafonniers masqués quand les murs sont coupés.
 - Cartes de lumière débruitées par OIDN dans le compositeur de Blender (`--debruit 1`, par défaut). Traits du plan bleu classés par catégorie (mur, meuble, sol, lampe, porte, un octet par trait en fin de `geometrie.bin`) et arcs de débattement des portes.
+- Planche de comparaison « vue fixe à deux images » : `rendu_fixe.py` (rendu Cycles final sous l'angle de l'accueil, murs coupés et bouchés, polygones des pièces projetés à l'écran, 10 s en HIP) et `recomposer_fixe.py` (éteint étalonné en bleu nuit, pièces allumées révélées par un masque doux).
 - Mesuré sur la Tab S6 (Chrome, Adreno 640, toile 1422x678 à 1,25) : chargement 1,3 s, 13 im/s au repos, 30 en action, 60 sans borne, 37 Mo de textures, page de 7,3 Mo.
 
 ## Dépôt (2026-11-30), sans changement de version
