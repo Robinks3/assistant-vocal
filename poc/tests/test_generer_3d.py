@@ -336,3 +336,11 @@ def test_r10_grain_incoherent_ou_illisible_laisse_la_page_sans_grain(copie):
     # sans le dossier grain/
     shutil.rmtree(d / "grain")
     assert "grain ignoré" in lancer(copie).stderr and donnees_page(copie)
+
+
+def test_vol_borne_a_la_zone():
+    """La toile est rognée sur la zone 3D pendant un vol de caméra et libérée au repos."""
+    page = (Path(__file__).resolve().parents[2] / "carte" / "3d" / "vue3d_modele.html").read_text(encoding="utf-8")
+    assert "function borner()" in page
+    assert "toile.style.clipPath" in page
+    assert "if (vol || zoneAnim)" in page

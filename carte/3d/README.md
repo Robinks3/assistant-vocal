@@ -40,6 +40,7 @@ Interfaces ajoutées : `maison3d.reglage(nom, valeur)` (`uDetail`, `uFacade`, `u
 - `?ciel=0.12` : force du ciel de jour venu d'en haut en rendu réaliste.
 - `?halo=0.25` : opacité maximale des halos de lampes en rendu réaliste (0,75 en pavés). Plus forts, ils rougissent le sol et les murs par rapport aux planches du canevas ; réglable aussi par `maison3d.reglage("halo", x)`.
 - `?balance=0.35` : balance des blancs des lumières chaudes en rendu réaliste (0 = physique, 1 = blanc). À 2700 K le parquet éclairé monte à 95 % de saturation, la balance le ramène vers un bois. Les couleurs franches (rose, vert, bleu) ne sont pas touchées. Aussi `maison3d.reglage("balance", x)`.
+- Vol de caméra borné : pendant un vol ou un glissement de zone, la toile est rognée sur la zone réservée à la 3D (marge de 3 %), aucun mur ne déborde sur le reste de l'écran.
 - `?poussieres=0` : opacité des poussières de l'accueil en rendu réaliste (absentes par défaut, la lumière des pièces est cuite). Aussi `maison3d.reglage("poussieres", x)`.
 - `?pr=1.25` : résolution de la toile en pixels réels par pixel CSS (1,25 sur l'accueil de la tablette, 1,5 sans le paramètre), jamais au-dessus de celle de l'écran.
 
