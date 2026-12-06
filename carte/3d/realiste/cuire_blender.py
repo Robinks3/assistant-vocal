@@ -45,6 +45,8 @@ ap.add_argument("--albedo", type=int, default=2048)
 ap.add_argument("--echantillons", type=int, default=1024)
 ap.add_argument("--dispositif", default="GPU")
 ap.add_argument("--blend", action="store_true")
+ap.add_argument("--textures", default=None,
+                help="dossier de textures photographiques (sources.json : rôle vers fichier, dimensions en mm, licence)")
 ap.add_argument("--debruit", type=int, default=1, help="1 : cartes de lumière débruitées par OIDN (compositeur)")
 ap.add_argument("--seulement", default="", help="cartes à cuire, séparées par des virgules (essais)")
 A = ap.parse_args(argv)
@@ -122,6 +124,51 @@ def assombrir(c, f):
     return [v * f for v in c]
 
 
+# textures photographiques facultatives (Poly Haven, CC0, voir sources.json du dossier --textures) : rôle par genre
+TEXTURES = {}
+if A.textures:
+    _src = json.loads((Path(A.textures) / "sources.json").read_text(encoding="utf-8"))
+    for _role, _e in _src.items():
+        _im = bpy.data.images.load(str(Path(A.textures) / _e["fichier"]))
+        TEXTURES[_role] = (_im, [d / 1000 for d in _e["dimensions_mm"]], _e["luminance_lineaire_moyenne"])
+# le parquet reste procédural : à 16 texels par mètre, les lames d'une photo se perdent, celles du motif restent
+ROLES = {"carrelage": "carrelage", "platre": "enduit", "tissu": "tissu_canape",
+         "linge": "linge", "tapis": "tapis", "bois": "bois", "bois_clair": "bois"}
+# le carrelage garde sa teinte photographique, le reste prend sa couleur (celle du meuble, noyer pour le parquet)
+# avec le grain de la photo passée en niveaux de gris
+TEINTE_PROPRE = ("carrelage",)
+TEINTE_PARQUET = "#8A5A36"
+RUGOSITE = {"parquet": 0.4, "carrelage": 0.25, "enduit": 0.9, "tissu_canape": 0.95, "linge": 0.95, "tapis": 1.0,
+            "bois": 0.5}
+
+
+def _photo(nt, tc, bsdf, role, c):
+    im, (lx, ly), moyenne = TEXTURES[role]
+    mp = nt.nodes.new("ShaderNodeMapping")
+    mp.inputs["Scale"].default_value = (1 / lx, 1 / ly, 1 / lx)
+    nt.links.new(tc.outputs["Object"], mp.inputs["Vector"])
+    tx = nt.nodes.new("ShaderNodeTexImage")
+    tx.image = im
+    tx.projection = "BOX"
+    tx.projection_blend = 0.25
+    nt.links.new(mp.outputs["Vector"], tx.inputs["Vector"])
+    sortie = tx.outputs["Color"]
+    if role not in TEINTE_PROPRE:
+        if role == "parquet":
+            c = srgb_lin(TEINTE_PARQUET)
+        gris = nt.nodes.new("ShaderNodeRGBToBW")
+        nt.links.new(sortie, gris.inputs["Color"])
+        mx = nt.nodes.new("ShaderNodeMix")
+        mx.data_type = "RGBA"
+        mx.blend_type = "MULTIPLY"
+        mx.inputs["Factor"].default_value = 1.0
+        nt.links.new(gris.outputs["Val"], mx.inputs["A"])
+        mx.inputs["B"].default_value = (*[min(8.0, ci / max(moyenne, 1e-3)) for ci in c], 1)
+        sortie = mx.outputs["Result"]
+    nt.links.new(sortie, bsdf.inputs["Base Color"])
+    bsdf.inputs["Roughness"].default_value = RUGOSITE.get(role, 0.8)
+
+
 def matiere(genre, couleur="#CCCCCC"):
     cle = (genre, couleur)
     if cle in MATS:
@@ -130,6 +177,12 @@ def matiere(genre, couleur="#CCCCCC"):
     m, nt, bsdf, tc = _base(f"{genre}_{couleur.strip('#')}")
     coul = bsdf.inputs["Base Color"]
     bsdf.inputs["Roughness"].default_value = 0.8
+    if ROLES.get(genre) in TEXTURES:
+        _photo(nt, tc, bsdf, ROLES[genre], c)
+        MATS[cle] = m
+        return m
+    if genre == "tapis":
+        genre = "tissu"
     if genre == "parquet":
         # lames de chêne de 1,2 m sur 14 cm, joints décalés, teinte variable par lame, fil du bois
         br = nt.nodes.new("ShaderNodeTexBrick")
@@ -170,7 +223,7 @@ def matiere(genre, couleur="#CCCCCC"):
         nt.links.new(tc.outputs["Object"], br.inputs["Vector"])
         nt.links.new(br.outputs["Color"], coul)
         bsdf.inputs["Roughness"].default_value = 0.25
-    elif genre in ("tissu", "linge"):
+    elif genre in ("tissu", "linge", "feuille"):
         f = _plage(nt, _bruit(nt, tc, 60.0, 8.0, 0.7), 0.3, 0.7)
         nt.links.new(_melange(nt, assombrir(c, 0.86), c, f), coul)
         bsdf.inputs["Roughness"].default_value = 0.95
@@ -733,12 +786,12 @@ for m in S["meubles"]:
 # Rien n'est relevé ici : tout se déduit des meubles et des fenêtres (tapis sous le canapé, la table et les lits,
 # chaises autour de la table, une plante à côté des fenêtres des pièces de vie). C'est ce qui donne de la densité
 # à la maquette, comme une maison meublée et non un plan.
-M_TAPIS = [matiere("tissu", c) for c in ("#8C7A66", "#6F5E52", "#A39484", "#5E6670")]
+M_TAPIS = [matiere("tapis", c) for c in ("#8C7A66", "#6F5E52", "#A39484", "#5E6670")]
 M_CHAISE = matiere("bois", "#6B4A33")
 M_ASSISE = matiere("tissu", "#CFC6B8")
 M_POT = matiere("ceramique", "#D9D2C7")
 M_TERRE = matiere("mat", "#3A2A1E")
-M_FEUILLE = [matiere("tissu", c) for c in ("#3E6B3A", "#4F7D45", "#335C34")]
+M_FEUILLE = [matiere("feuille", c) for c in ("#3E6B3A", "#4F7D45", "#335C34")]
 
 
 def bornes_piece(p):
