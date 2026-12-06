@@ -1588,7 +1588,7 @@ async function chargerReel() {
     // textures montées sur le GPU : dans l'appli, les copies décodées en mémoire (32 Mo) ne servent plus, une perte de
     // contexte WebGL faisant recréer toute la vue. Ailleurs on les garde, three.js sait les remonter après un contexte revenu.
     if (window.Maison3dAndroid || params.get("liberer") === "1") for (const b of [alb, lum]) if (b.close) b.close();
-    Object.assign(REEL, { grain: !!grainDonnees, ciel: params.has("ciel") ? +params.get("ciel") : 0.12, finale, matAmb, matLamp, rtAmb, rtLamp, quad, sceneCumul, camCumul,
+    Object.assign(REEL, { grain: !!grainDonnees, ciel: params.has("ciel") ? +params.get("ciel") : 0.12, halo: params.has("halo") ? +params.get("halo") : 0.25, finale, matAmb, matLamp, rtAmb, rtLamp, quad, sceneCumul, camCumul,
       maison, textures: grainDonnees ? [ta, tl, grainDonnees.texture] : [ta, tl], bases: { nuit: tuileDe("base_nuit"), jour: tuileDe("base_jour") }, tuileDe,
       sigAmb: "", sigLamp: "", accumulations: { ambiance: 0, lampes: 0 }, cuisson: R.cuisson, sommets: geo.sommets, triangles: geo.triangles,
       chargement_ms: 0 });
@@ -1635,7 +1635,7 @@ function appliquerReel(lp, c, v) {
   const m = Math.min(1, v);
   lp.ampoule.visible = false; lp.flaque.visible = false; lp.neutre.visible = false;
   lp.lumiere.intensity = 0;
-  lp.halo.material.opacity = Math.min(1, v * 1.4) * 0.75;
+  lp.halo.material.opacity = Math.min(1, v * 1.4) * REEL.halo;
   lp.halo.visible = !vueEntiere && lp.halo.material.opacity > 0.002;
   // couleur envoyée à la cuisson : en lumière linéaire (les couleurs de Home Assistant sont en sRGB)
   const k = lp.cReel || (lp.cReel = new T.Color());
@@ -2082,6 +2082,7 @@ window.vue3d = {
     if (!REEL.actif) return false;
     const u = REEL.finale.uniforms;
     if (nom === "uCiel") REEL.ciel = +valeur;
+    else if (nom === "halo") REEL.halo = Math.max(0, Math.min(1, +valeur));
     else if (nom === "uSection") u.uSection.value.set(valeur);
     else if (["uDetail", "uFacade", "uLisere", "uBrillance"].includes(nom)) u[nom].value = +valeur;
     else return false;

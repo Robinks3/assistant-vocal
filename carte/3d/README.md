@@ -38,6 +38,7 @@ Interfaces ajoutées : `maison3d.reglage(nom, valeur)` (`uDetail`, `uFacade`, `u
 - `?allumer=light.salon_plafond,light.cuisine_suspensions` : lampes allumées d'emblée, sans animation (0.5.0), pour les captures des maquettes.
 - `?realiste=0` : garde le rendu en pavés même quand une cuisson est présente (0.10.0).
 - `?ciel=0.12` : force du ciel de jour venu d'en haut en rendu réaliste.
+- `?halo=0.25` : opacité maximale des halos de lampes en rendu réaliste (0,75 en pavés). Plus forts, ils rougissent le sol et les murs par rapport aux planches du canevas ; réglable aussi par `maison3d.reglage("halo", x)`.
 - `?pr=1.25` : résolution de la toile en pixels réels par pixel CSS (1,25 sur l'accueil de la tablette, 1,5 sans le paramètre), jamais au-dessus de celle de l'écran.
 
 ## Interface JavaScript `window.maison3d` (alias de `window.vue3d`)
