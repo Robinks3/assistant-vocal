@@ -390,6 +390,15 @@ Deux au plus, une entrée incomplète est ignorée.
 | `debut`, `fin` | `input_datetime` (date et heure) écrits au début et à la fin du cycle par une automatisation. |
 | `porte` | Facultatif, `binary_sensor` de la porte : l'ouvrir efface « Terminé ». |
 | `reserve` | `true` : montrée seulement dans l'appli du propriétaire. |
+| `programmes` | Facultatif (appli 0.60.0). Programmes à choisir du doigt, voir ci-dessous. |
+
+`programmes` contient `script` (le script de Home Assistant qui démarre le cycle et refait les contrôles), `variables`
+(passées telles quelles au script, par exemple le nom de la machine) et `liste` : `nom` affiché, `detail` facultatif et `code`,
+envoyé au script dans la variable `programme`. Trente au plus.
+
+La fenêtre s'ouvre par une commande de `commandes.yaml` qui porte `choisir_programme: "<nom de la machine>"`. Son action doit être
+sans effet sur la machine et dépendre de son état (`selon_etat`) : si la machine n'est pas prête, la réponse le dit et rien ne
+s'ouvre. Un toucher sur un programme démarre le cycle, sans autre question.
 
 ### `fuseau`
 

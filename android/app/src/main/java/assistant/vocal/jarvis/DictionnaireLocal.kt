@@ -39,6 +39,8 @@ class DictionnaireLocal(j: JSONObject, appris: JSONObject? = null) {
         val question: Boolean get() = modele.optBoolean("question", false)
         /** Phrase qui ne vaut que juste après une question (« oui », « non »), ignorée le reste du temps. */
         val apresQuestion: Boolean get() = modele.optBoolean("apres_question", false)
+        /** Machine dont la commande ouvre la fenêtre des programmes (0.60.0), vide pour les autres. */
+        val choisirProgramme: String get() = modele.optString("choisir_programme")
 
         /** Actions du modèle, emplacements remplacés comme str.format côté serveur. */
         val actions: JSONArray

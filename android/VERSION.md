@@ -6,6 +6,17 @@ téléphones. La version et la date de compilation s'affichent dans la couche de
 tablette (un toucher dans le noir), dans l'en-tête des réglages, en pied de l'écran du téléphone et dans la
 notification du service.
 
+## 0.60.0 (2026-12-13), choisir un programme du doigt
+
+Nouveauté (versionCode 102). « J'ai du linge à sécher » ouvre une fenêtre avec les programmes de la machine, un toucher
+démarre le cycle.
+- `ProgrammesMachine.kt` : clé facultative `programmes` d'une machine de `maison.json` (script, variables, liste).
+- `FenetreProgrammes.kt` : grille de programmes par-dessus l'écran en cours, fermée seule au bout de 2 min, un seul envoi
+  par fenêtre. L'écran reste allumé tant qu'elle est ouverte. Le toucher passe par `Securite.kt`, comme les tuiles Maison.
+- Clé `choisir_programme` de `commandes.yaml`, exportée dans le dictionnaire. Rien ne s'ouvre si la machine n'est pas prête.
+- Démonstration : `--es demo_programmes "Sèche-linge"`.
+- Tests : `ProgrammesMachineTest.kt` (4).
+
 ## 0.59.1 (2026-12-13), machines à hublot dans la vue 3D
 
 Correctif (versionCode 101). Aucun changement de code dans l'appli, la page 3D embarquée est refaite.

@@ -246,6 +246,9 @@ object Etat {
          */
         val meteoDemandeeLe: Long = 0L,
         val meteoDemande: MeteoQuestion.Reponse? = null,
+        /** Fenêtre des programmes demandée à la voix (0.60.0) : instant de la demande et nom de la machine. */
+        val programmesDemandesLe: Long = 0L,
+        val programmesMachine: String = "",
     ) {
         /**
          * Nom de la personne reconnue quand elle est seule devant la tablette, vide sinon. C'est ce

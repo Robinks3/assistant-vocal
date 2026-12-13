@@ -574,6 +574,8 @@ class MainActivity : Activity() {
 
     /** Dernière demande vocale du panneau Météo déjà ouverte. */
     private var meteoDemandeeVue = 0L
+    private var programmesDemandesVus = 0L
+    private var fenetreProgrammes: FenetreProgrammes? = null
 
     /** Choix d'avant le dernier changement, proposé 10 s dans Réglages, Apparence. */
     private var retourPalette: String? = null
@@ -820,6 +822,11 @@ class MainActivity : Activity() {
             toucherLe = SystemClock.elapsedRealtime()
             ambiant?.demoMachines(liste, 20_000L)
         }
+        // Fenêtre des programmes (0.60.0), comme à la voix : `--es demo_programmes "Sèche-linge"`. Un toucher dedans est réel.
+        i.getStringExtra("demo_programmes")?.let { m ->
+            i.removeExtra("demo_programmes")
+            ouvrirProgrammes(m)
+        }
         val brut = i.getStringExtra("demo_lumieres") ?: return
         i.removeExtra("demo_lumieres")
         val liste = brut.split(',').map { it.trim() }.filter { Regex("""^light\.[a-z0-9_]+$""").matches(it) }
@@ -996,6 +1003,7 @@ class MainActivity : Activity() {
     override fun onDestroy() {
         journal("onDestroy")
         dialogueAppairage?.dismiss()
+        fenetreProgrammes?.fermer()
         ecranMaison?.fermerDialogues()
         ecranMaison?.liberer()
         ambiant?.liberer()
@@ -1376,6 +1384,24 @@ class MainActivity : Activity() {
         m.vue.visibility = View.VISIBLE
         Etat.actionSuivreAppareils?.invoke(true)
         m.maj(Etat.courant)
+    }
+
+    /** Fenêtre des programmes d'une machine (0.60.0), par-dessus l'écran en cours. */
+    private fun ouvrirProgrammes(machine: String) {
+        if (isFinishing || isDestroyed) return
+        val p = ProgrammesMachine.lire(
+            ConfigMaison.json.optJSONArray("machines"), machine, BuildConfig.UTILISATEUR.equals(ConfigMaison.NOM_PROPRIETAIRE, ignoreCase = true),
+        ) ?: return
+        fenetreProgrammes?.fermer()
+        toucherLe = SystemClock.elapsedRealtime()
+        val f = FenetreProgrammes(this, p) {
+            fenetreProgrammes = null
+            toucherLe = SystemClock.elapsedRealtime()
+            majVeille()
+        }
+        fenetreProgrammes = f
+        f.ouvrir()
+        majVeille()
     }
 
     /** Panneau Météo (0.20.0) : par-dessus l'accueil. [d] : la réponse à une question posée à la voix (0.25.0), ou null. */
@@ -2338,7 +2364,8 @@ class MainActivity : Activity() {
         // 0.24.0 : quand une musique joue, l'AOD attend 10 min (quelqu'un écoute sans regarder).
         val musique = e.lecteurs.any { it.etat == "playing" }
         // 0.27.0 : la maison en grand compte comme une activité, l'écran reste vivant jusqu'à son retour de 45 s.
-        val activite = if (ambiant?.enGrand == true) maintenant else maxOf(toucherLe, e.activiteLe)
+        // 0.60.0 : la fenêtre des programmes aussi, le temps de choisir.
+        val activite = if (ambiant?.enGrand == true || fenetreProgrammes != null) maintenant else maxOf(toucherLe, e.activiteLe)
         var anime = veille.avancer(maintenant, e.presence, activite, occupe, nuit, musique)
 
         // Luminosité de la fenêtre (pas le réglage du système), en station seulement.
@@ -2847,6 +2874,13 @@ class MainActivity : Activity() {
             if (e.meteoDemandeeLe != 0L && SystemClock.elapsedRealtime() - e.meteoDemandeeLe < 30_000L) {
                 val d = e.meteoDemande
                 horloge.post { ouvrirMeteo(d) }
+            }
+        }
+        // Fenêtre des programmes demandée à la voix (0.60.0) : une seule fois par demande, si elle est récente.
+        if (e.programmesDemandesLe != programmesDemandesVus) {
+            programmesDemandesVus = e.programmesDemandesLe
+            if (e.programmesDemandesLe != 0L && SystemClock.elapsedRealtime() - e.programmesDemandesLe < 30_000L) {
+                horloge.post { ouvrirProgrammes(e.programmesMachine) }
             }
         }
         // Palette demandée à la voix (0.19.0) : appliquée hors de ce passage, l'interface est reconstruite.

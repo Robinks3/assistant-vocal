@@ -962,6 +962,10 @@ class MoteurLocal(
         }
         // Question posée seulement si l'action est partie : pas après un refus, ni quand il n'y avait rien à faire.
         questionPosee = trouve != null && trouve.forme.question && reel && !erreur && faits.isNotEmpty()
+        // Fenêtre des programmes (0.60.0) : même règle, la commande a vérifié que la machine est prête.
+        if (trouve != null && trouve.forme.choisirProgramme.isNotEmpty() && reel && !erreur && faits.isNotEmpty() && !annulee()) {
+            Etat.modifier { it.copy(programmesDemandesLe = SystemClock.elapsedRealtime(), programmesMachine = trouve.forme.choisirProgramme) }
+        }
         terminer(r.texte, comprisPar.ifEmpty { "rien" }, detail, faits, reponse.ifBlank { "Je n'ai pas compris." },
             SystemClock.elapsedRealtime() - debut, erreur)
         if (trouve == null) noterManque(chemin, comprisPar.ifEmpty { "rien" }, detail, faits, reponse)

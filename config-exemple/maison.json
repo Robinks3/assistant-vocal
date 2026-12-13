@@ -76,7 +76,15 @@
       "cycle": "input_boolean.seche_linge_cycle_en_cours",
       "debut": "input_datetime.seche_linge_cycle_debut",
       "fin": "input_datetime.seche_linge_cycle_fin",
-      "porte": "binary_sensor.seche_linge_porte_ouverte"
+      "porte": "binary_sensor.seche_linge_porte_ouverte",
+      "programmes": {
+        "script": "script.lancer_programme_machine",
+        "variables": { "machine": "seche_linge" },
+        "liste": [
+          { "nom": "Draps", "detail": "Linge de lit", "code": "linge_de_lit" },
+          { "nom": "Serviettes", "detail": "Éponge", "code": "eponge" }
+        ]
+      }
     },
     {
       "nom": "Lave-linge",

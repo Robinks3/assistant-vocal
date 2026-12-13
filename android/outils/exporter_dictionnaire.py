@@ -91,7 +91,9 @@ def main():
                             "source": "commandes.yaml", "ligne": numero_ligne(lignes, motif, debut_commandes),
                             "motif": motif,
                             # Commande à question (appli 0.58.0) : clés absentes quand elles ne servent pas.
-                            **{k: True for k in ("question", "apres_question") if cmd.get(k) is True}})
+                            **{k: True for k in ("question", "apres_question") if cmd.get(k) is True},
+                            # Fenêtre des programmes d'une machine (appli 0.60.0) : son nom dans maison.json.
+                            **({"choisir_programme": str(cmd["choisir_programme"])} if cmd.get("choisir_programme") else {})})
             for forme in developper(motif):
                 for cle, valeurs in remplir(normaliser(forme)):
                     if cle not in vus:
