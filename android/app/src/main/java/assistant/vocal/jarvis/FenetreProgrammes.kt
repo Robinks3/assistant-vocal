@@ -4,9 +4,11 @@ import android.app.Activity
 import android.app.Dialog
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
+import android.os.Build
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.Window
+import android.view.WindowInsets
 import android.view.WindowManager
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -80,9 +82,16 @@ internal class FenetreProgrammes(private val ctx: Activity, private val p: Progr
         // Sans le focus au moment de s'ouvrir, la fenêtre ne fait pas revenir les barres du système sur l'accueil plein écran.
         fenetre.window?.setFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)
         fenetre.show()
-        @Suppress("DEPRECATION")
         fenetre.window?.let {
-            it.decorView.systemUiVisibility = ctx.window.decorView.systemUiVisibility
+            if (SatelliteService.station(ctx)) {
+                if (Build.VERSION.SDK_INT >= 30) {
+                    it.insetsController?.hide(WindowInsets.Type.systemBars())
+                    it.insetsController?.systemBarsBehavior = android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                } else {
+                    @Suppress("DEPRECATION")
+                    it.decorView.systemUiVisibility = ctx.window.decorView.systemUiVisibility
+                }
+            }
             it.clearFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)
         }
         message.postDelayed(fermerSeule, DUREE_MS)
