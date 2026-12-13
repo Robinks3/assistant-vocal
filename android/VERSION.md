@@ -6,6 +6,13 @@ téléphones. La version et la date de compilation s'affichent dans la couche de
 tablette (un toucher dans le noir), dans l'en-tête des réglages, en pied de l'écran du téléphone et dans la
 notification du service.
 
+## 0.59.1 (2026-12-13), machines à hublot dans la vue 3D
+
+Correctif (versionCode 101). Aucun changement de code dans l'appli, la page 3D embarquée est refaite.
+- `carte/3d/realiste/` : forme `hublot` pour un lave-linge ou un sèche-linge (bandeau, hublot cerclé, vitre sombre),
+  reconnue aux noms `lave_linge` et `seche_linge`. Tests : `test_generer_3d.py`.
+- `MachineTest.kt` : identifiants de l'exemple, refusés sinon par `test_confidentialite.py` depuis la 0.59.0.
+
 ## 0.59.0 (2026-12-13), suivi des machines sur l'accueil
 
 Mineure (versionCode 100). Demande du propriétaire : voir d'un coup d'œil où en est le linge, seulement quand une machine

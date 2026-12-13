@@ -336,3 +336,13 @@ def test_r10_grain_incoherent_ou_illisible_laisse_la_page_sans_grain(copie):
     # sans le dossier grain/
     shutil.rmtree(d / "grain")
     assert "grain ignoré" in lancer(copie).stderr and donnees_page(copie)
+
+
+def test_machines_a_hublot_reconnues_par_leur_nom():
+    import sys
+    from pathlib import Path
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "carte" / "3d" / "realiste"))
+    import preparer
+    assert preparer.forme_de({"id": "lave_linge"}) == ("hublot", "laque")
+    assert preparer.forme_de({"id": "seche_linge"}) == ("hublot", "laque")
+    assert preparer.forme_de({"id": "lavabo_1"})[0] == "lavabo"

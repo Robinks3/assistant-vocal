@@ -339,6 +339,17 @@ def cylindre(cx, cy, z0, z1, r0, r1, mat, genre=GENRE_SURFACE, objet=0, segments
     MORCEAUX.append((bm, mat, genre, objet))
 
 
+def disque(x, y, z, avant, r, ep, mat, objet=0, segments=40):
+    """Disque vertical d'épaisseur ep posé sur une façade, en saillie du côté avant."""
+    bm = bmesh.new()
+    bmesh.ops.create_cone(bm, cap_ends=True, cap_tris=False, segments=segments, radius1=r, radius2=r * 0.94, depth=ep)
+    n = {"-x": (-1, 0, 0), "+x": (1, 0, 0), "-y": (0, -1, 0), "+y": (0, 1, 0)}[avant]
+    rot = Vector((0, 0, 1)).rotation_difference(Vector(n)).to_matrix()
+    for v in bm.verts:
+        v.co = rot @ v.co + Vector((x, y, z)) + Vector(n) * (ep / 2)
+    MORCEAUX.append((bm, mat, GENRE_SURFACE, objet))
+
+
 def prisme(poly, tris, z0, z1, mat, genre=GENRE_SURFACE, objet=0):
     bm = bmesh.new()
     bas = [bm.verts.new((x, y, z0)) for x, y in poly]
@@ -746,6 +757,14 @@ def meuble(m):
         boite(x0, y0, x1, y1, 0.0, z1, mat, objet=o, biseau=0.012)
         facades(x0, y0, x1, y1, 0.02, z1 * 0.62, av, 1, mat, o, saillie=0.01, jeu=0.006)
         facades(x0, y0, x1, y1, z1 * 0.62, z1 - 0.02, av, 1, mat, o, saillie=0.01, jeu=0.006)
+    elif forme == "hublot":    # lave-linge ou sèche-linge : bandeau de commande, hublot cerclé, vitre sombre
+        boite(x0, y0, x1, y1, z0, z1, mat, objet=o, biseau=0.012)
+        facades(x0, y0, x1, y1, z1 - 0.13, z1 - 0.015, av, 1, matiere("laque", "#C9CDD1"), o, saillie=0.006, jeu=0.012)
+        cx, cy, cz = (x0 + x1) / 2, (y0 + y1) / 2, z0 + (hz - 0.13) * 0.52
+        px, py = {"-x": (x0, cy), "+x": (x1, cy), "-y": (cx, y0), "+y": (cx, y1)}[av]
+        r = 0.36 * min(hz - 0.13, lx if av[1] == "y" else ly)
+        disque(px, py, cz, av, r, 0.03, matiere("metal", "#9AA0A6"), objet=o)
+        disque(px, py, cz, av, r * 0.76, 0.036, matiere("ecran", "#16191D"), objet=o)
     elif forme == "caisson_pieds":
         boite(x0, y0, x1, y1, 0.12, z1, mat, objet=o, biseau=0.006)
         for (a, b) in ((x0 + 0.05, y0 + 0.05), (x1 - 0.08, y0 + 0.05), (x0 + 0.05, y1 - 0.08), (x1 - 0.08, y1 - 0.08)):

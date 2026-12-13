@@ -37,6 +37,8 @@ FORMES = [
     ("television", "tele", "ecran"),
     ("barre_son", "enceinte", "noir_mat"),
     ("enceinte", "enceinte", "noir_mat"),
+    ("lave_linge", "hublot", "laque"),
+    ("seche_linge", "hublot", "laque"),
     ("lavabo", "lavabo", "ceramique"),
     ("douche", "receveur", "ceramique"),
     ("pilier", "pave", "platre"),

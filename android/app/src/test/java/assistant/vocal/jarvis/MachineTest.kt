@@ -67,8 +67,8 @@ class MachineTest {
     }
 
     private fun reglage(vararg plus: Pair<String, Any>) = JSONObject().put("nom", "Sèche-linge").put("genre", "sechage")
-        .put("etat", "sensor.a_etat").put("restant", "sensor.a_restant").put("cycle", "input_boolean.a")
-        .put("debut", "input_datetime.a_debut").put("fin", "input_datetime.a_fin").apply { plus.forEach { put(it.first, it.second) } }
+        .put("etat", "sensor.seche_linge_machine_status").put("restant", "sensor.seche_linge_temps_restant").put("cycle", "input_boolean.seche_linge_cycle_en_cours")
+        .put("debut", "input_datetime.seche_linge_cycle_debut").put("fin", "input_datetime.seche_linge_cycle_fin").apply { plus.forEach { put(it.first, it.second) } }
 
     @Test
     fun `reglages incomplets ou reserves ignores`() {
