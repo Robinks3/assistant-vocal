@@ -173,12 +173,18 @@ internal class EcranAmbiant(private val ctx: Context) {
     }
     /** Message bref de l'arbitre, quelques secondes, sous la colonne. */
     private val bref = texte(Palette.texte2).apply { visibility = View.GONE }
+    /** Annonces de Home Assistant (0.57.0), gardées à l'écran. Un toucher les efface. */
+    private val annonces = texte(Palette.accentLumiere, lignes = 2 * Annonce.MAX).apply {
+        visibility = View.GONE
+        setOnClickListener { Etat.modifier { it.copy(annonces = emptyList()) } }
+    }
     private val colRepos = lignes().apply {
         addView(blocMeteo)
         addView(ligneAir)
         addView(sante)
         addView(panne)
         addView(bref)
+        addView(annonces)
     }
 
     // Colonne de l'écoute, de la réflexion, de la réponse, de l'arrêt.
@@ -364,6 +370,8 @@ internal class EcranAmbiant(private val ctx: Context) {
         lp(panne, 44f)
         bref.taille(24f * s)
         lp(bref, 36f)
+        annonces.taille(24f * s)
+        lp(annonces, 36f)
         // Colonne de l'échange.
         entete.taille(TAILLE_PETITE * s)
         principal.taille(TAILLE_ZONE * s)
@@ -879,7 +887,8 @@ internal class EcranAmbiant(private val ctx: Context) {
         val dessin = MeteoTexte.picto(e.meteo?.code ?: "", nuit)
         val b = if (e.bref.isNotEmpty() && maintenant - e.brefLe < EcranAmbiantDelais.BREF_MS && panne.visibility != View.VISIBLE) e.bref else ""
         val air = lignePieces(e)
-        val cle = "$date|$temp|$p|$dessin|$b|$air"
+        val dites = Annonce.affichage(e.annonces, maintenant)
+        val cle = "$date|$temp|$p|$dessin|$b|$air|$dites"
         if (cle == cleRepos) return
         cleRepos = cle
         ligneAir.texte = air
@@ -892,6 +901,8 @@ internal class EcranAmbiant(private val ctx: Context) {
         pluie.visibility = if (p.isEmpty()) View.GONE else View.VISIBLE
         bref.texte = b
         bref.visibility = if (b.isEmpty()) View.GONE else View.VISIBLE
+        annonces.texte = dites
+        annonces.visibility = if (dites.isEmpty()) View.GONE else View.VISIBLE
     }
 
     /** Ligne de mesures de l'accueil (Mesures.ligneAccueil), vide quand personne n'a rien à dire. */

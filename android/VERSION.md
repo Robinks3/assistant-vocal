@@ -6,6 +6,18 @@ téléphones. La version et la date de compilation s'affichent dans la couche de
 tablette (un toucher dans le noir), dans l'en-tête des réglages, en pied de l'écran du téléphone et dans la
 notification du service.
 
+## 0.57.0 (2026-12-13), annonces de Home Assistant
+
+Mineure (versionCode 98). Demande du propriétaire : être prévenu par l'assistant quand une machine a fini. Avec un
+serveur 0.63.0, une automatisation de Home Assistant fait dire et afficher une phrase à la tablette.
+- `Annonce.kt` : lecture du message `annonce`, doublons (deux connexions au démarrage), trois annonces à l'écran au plus.
+- Voix en mode « Cet appareil » seulement, avec la voix des réponses. Elle attend que l'assistant soit au repos (deux
+  minutes au plus) et se coupe d'un appui ou du mot de réveil. Le serveur la retient pendant le silence de la nuit.
+- Accueil : heure et texte sous la colonne du repos, une heure, ou jusqu'à une heure après le silence. Un toucher efface.
+  Notification Android sans son, canal « Annonces de la maison ».
+- La voix d'une réponse refusée d'emblée par Android ne laisse plus l'assistant bloqué sur « Je réponds ».
+- Tests : `AnnonceTest`.
+
 ## 0.56.0 (2026-12-06), vue 3D réaliste
 
 Mineure (versionCode 97). La vue 3D de l'accueil et de l'écran Maison affiche l'appartement cuit par Cycles (vraies

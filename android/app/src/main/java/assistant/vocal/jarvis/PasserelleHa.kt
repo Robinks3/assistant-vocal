@@ -22,7 +22,7 @@ import java.util.concurrent.atomic.AtomicInteger
  * l'appeler de façon bloquante depuis le fil de travail du moteur local.
  *
  * Les messages llm, manque et retour vers l'appli de l'assistant sur HA passent aussi par cette connexion.
- * Les annonces du serveur (demande d'appairage) sont remises à [annonce].
+ * Les annonces du serveur (demande d'appairage, annonce de Home Assistant) sont remises à [annonce].
  */
 class PasserelleHa(
     private val contexte: Context,
@@ -416,7 +416,7 @@ class PasserelleHa(
                     // Toujours signalé : l'écran affiche l'état lisible, même sans changement de disponibilité.
                     prevenir()
                 }
-                "appairage_demande" -> annonce(j)
+                "appairage_demande", "annonce" -> annonce(j)
                 // Signal seul : chaque client redemande sa propre liste, filtrée pour lui. Jamais sur le fil réseau.
                 "routines_maj" -> try {
                     routinesMaj(j.optInt("version", 0))

@@ -95,6 +95,10 @@ Depuis le lot S-L8 (mêmes conditions que "mesures", pas pour le rôle invité) 
                               Unix, séries de [secondes, valeur] réduites par moyenne, une clé seulement pour les
                               grandeurs que la pièce mesure) ou {"etat":"air_historique","id","erreur"}. Pièce
                               protégée : refusée. Forme détaillée dans historique_air.py.
+Depuis 0.63.0 (section « annonces » active dans maison.json) :
+  {"etat": "annonce", "id", "titre", "texte", "heure", "voix", "duree_s"}  annonce émise par une automatisation de
+                              Home Assistant : dite si "voix" est vrai, affichée "duree_s" secondes. Jamais
+                              envoyée à un invité. Forme détaillée dans annonces.py.
 Appairage d'un nouveau téléphone : wss://<hôte>:8766/appairage?nom=<nom>, sans jeton. Le serveur
 envoie {"etat":"appairage","code"}, puis {"etat":"appaire","jeton"} quand un téléphone connu accepte,
 ou {"etat":"appairage_refuse"}. Sans administrateur connecté et depuis le réseau local, le message `appairage`
@@ -115,6 +119,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import assistant as A  # noqa: E402
 import acces  # noqa: E402
 import administration  # noqa: E402
+import annonces  # noqa: E402
 import demande_web  # noqa: E402
 import maison  # noqa: E402
 import maison_web  # noqa: E402
@@ -2171,9 +2176,16 @@ async def servir(args):
           f"({'ESSAI, rien n est exécuté' if args.essai else 'actions réelles'}). Ctrl+C pour arrêter.")
     if args.calibrer:
         asyncio.create_task(calibrer())
+    # Référence gardée : une tâche sans référence peut être ramassée avant sa fin.
+    tache_annonces = None
+    reglages_ha = A.charger_env()
+    if annonces.actives() and reglages_ha["ha_token"]:
+        tache_annonces = asyncio.create_task(annonces.ecouter(moteur, reglages_ha["ha_url"], reglages_ha["ha_token"]))
     try:
         await asyncio.Future()
     finally:
+        if tache_annonces is not None:
+            tache_annonces.cancel()
         for srv in serveurs:
             srv.close()
 

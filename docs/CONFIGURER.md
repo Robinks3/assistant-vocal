@@ -112,6 +112,7 @@ La configuration décrit la maison, elle ne contient ni secret ni donnée d'usag
 | `acces` | `poc/acces.py`, `poc/maison.py`, `poc/serveur_satellite.py` | Écoute sur `0.0.0.0`, réseaux privés et tailnet autorisés, ancien accès permis, propriétaire seul administrateur. |
 | `routines` | `poc/routines.py`, `poc/assistant.py`, `poc/serveur_satellite.py` | Routines actives avec les limites par défaut décrites plus bas. |
 | `journal` | `poc/assistant.py` | Historique gardé 30 jours, journal des durées limité à 512 Ko sur 5 fichiers, phrases absentes de la console. |
+| `annonces` | `poc/annonces.py` | Aucune annonce venue de Home Assistant. |
 | `client_web` | `poc/maison.py`, `poc/serveur_web.py` | Le serveur du client web n'accepte que la boucle locale, sessions de 30 jours. |
 | `fuseau` | `poc/securite.py`, `poc/assistant.py`, `Securite.kt` | `UTC`. |
 | `securite` | `poc/securite.py`, `Securite.kt` | Listes vides. |
@@ -353,6 +354,25 @@ ni réponse : horodatage, version, voie (catégorie seule), durées, rôle, issu
 phrases est mis de côté sous `latences-ancien-<date>.csv` au premier lancement, puis soumis à la rotation.
 `manques.jsonl`, `retours.jsonl` et `musique.jsonl` gardent leurs phrases (ce sont des données
 d'apprentissage) et ne sont pas purgés par ce réglage.
+
+### `annonces`
+
+Facultative (serveur 0.63.0, appli 0.57.0). Une automatisation de Home Assistant fait dire et afficher une phrase :
+
+```yaml
+- event: assistant_vocal_annonce
+  event_data:
+    titre: "Sèche-linge"
+    texte: "Le sèche-linge a fini son cycle."
+```
+
+| Clé | Rôle |
+|---|---|
+| `actives` | `true` pour écouter Home Assistant. Absente ou autre valeur : fonction éteinte. |
+| `silence` | `debut` et `fin` en `HH:MM`, dans le fuseau de la maison, la plage peut passer minuit. L'annonce est alors affichée sans être dite. Absente ou mal écrite : toujours dite. |
+
+`texte` fait 200 caractères au plus. Avec `reserve: true` dans `event_data`, seuls les appareils administrateurs la
+reçoivent. Un invité n'en reçoit jamais.
 
 ### `fuseau`
 

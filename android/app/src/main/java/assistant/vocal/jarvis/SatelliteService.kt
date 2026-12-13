@@ -121,6 +121,8 @@ class SatelliteService : Service() {
         private const val CANAL_APPAIRAGE = "appairage"
         private const val ID_NOTIF = 1
         private const val ID_NOTIF_APPAIRAGE = 2
+        private const val CANAL_ANNONCES = "annonces"
+        private const val ID_NOTIF_ANNONCE = 3
         private const val TAUX = 16000
         private const val BLOC = 1280
         private const val DELAI_JETON_REFUSE_MS = 15_000L
@@ -1279,6 +1281,7 @@ class SatelliteService : Service() {
                     notifierAppairage(d)
                 }
             }
+            "annonce" -> Annonce.lire(j, SystemClock.elapsedRealtime())?.let { recevoirAnnonce(it) }
             "appareils" -> {
                 // Réponse à une acceptation ou un refus : la demande traitée disparaît.
                 val attente = j.optJSONArray("attente")
@@ -1756,7 +1759,41 @@ class SatelliteService : Service() {
         getSystemService(NotificationManager::class.java)?.let {
             it.createNotificationChannel(canal)
             it.createNotificationChannel(appairage)
+            // Sans son : la voix de l'assistant, ou le silence de la nuit, décide seule du bruit.
+            it.createNotificationChannel(
+                NotificationChannel(CANAL_ANNONCES, "Annonces de la maison", NotificationManager.IMPORTANCE_LOW).apply {
+                    description = "Ce que Home Assistant signale, par exemple la fin d'une lessive"
+                }
+            )
         }
+    }
+
+    // ---------------------------------------------------------------- annonces de Home Assistant (0.57.0)
+
+    /** Affiche l'annonce, puis la dit si le serveur le demande. La voix n'existe qu'en mode « Cet appareil ». */
+    private fun recevoirAnnonce(a: Annonce) {
+        val liste = Annonce.ajouter(Etat.courant.annonces, a, SystemClock.elapsedRealtime()) ?: return
+        Etat.modifier { it.copy(annonces = liste) }
+        val ouvrir = PendingIntent.getActivity(
+            this, 5,
+            Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val notif = Notification.Builder(this, CANAL_ANNONCES)
+            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setContentTitle(a.titre.ifEmpty { ConfigMaison.NOM_ASSISTANT })
+            .setContentText(a.texte)
+            .setStyle(Notification.BigTextStyle().bigText(a.texte))
+            .setTimeoutAfter(a.dureeMs)
+            .setAutoCancel(true)
+            .setContentIntent(ouvrir)
+            .build()
+        try {
+            getSystemService(NotificationManager::class.java)?.notify(a.id, ID_NOTIF_ANNONCE, notif)
+        } catch (e: Exception) {
+            Log.w(TAG, "Notification d'annonce impossible", e)
+        }
+        if (a.voix) moteurLocal?.annoncer(a.texte)
     }
 
     // ---------------------------------------------------------------- appairage

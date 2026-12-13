@@ -169,6 +169,8 @@ object Etat {
         /** Message bref affiché quelques secondes sous l'orbe (arbitre), et son horodatage. */
         val bref: String = "",
         val brefLe: Long = 0L,
+        /** Annonces de Home Assistant à l'écran (0.57.0), la plus récente en tête. */
+        val annonces: List<Annonce> = emptyList(),
         /** Mode « Cet appareil » : état lisible de la passerelle Home Assistant, et sa disponibilité. */
         val passerelle: String = "",
         val passerelleDispo: Boolean = false,

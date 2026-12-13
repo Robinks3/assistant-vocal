@@ -749,6 +749,60 @@ class MoteurLocal(
         }
     }
 
+    /**
+     * Dit une annonce de Home Assistant (0.57.0). Jamais par-dessus une écoute, une réflexion ou une réponse : elle
+     * attend le repos, deux minutes au plus, puis renonce à la voix (elle reste affichée). Un appui ou le mot de
+     * réveil la coupent comme une réponse. Elle n'est ni comprise ni exécutée.
+     */
+    fun annoncer(texte: String) = annoncerAvant(texte, SystemClock.elapsedRealtime() + Annonce.PATIENCE_MS)
+
+    private fun annoncerAvant(texte: String, limite: Long) {
+        fun plusTard() {
+            if (SystemClock.elapsedRealtime() >= limite) {
+                Log.i(TAG, "Annonce non dite : assistant occupé")
+                return
+            }
+            try {
+                minuteur.schedule({ annoncerAvant(texte, limite) }, Annonce.REESSAI_MS, java.util.concurrent.TimeUnit.MILLISECONDS)
+            } catch (_: java.util.concurrent.RejectedExecutionException) {
+                // moteur fermé entre-temps
+            }
+        }
+        // Pendant le chargement ou un échange, le fil de travail est pris ou va l'être : on repasse.
+        if (phase != Phase.REPOS) return plusTard()
+        try {
+            travail.execute {
+                val v = voix
+                if (v == null || !voixPrete) return@execute
+                if (phase != Phase.REPOS) return@execute plusTard()
+                phase = Phase.TRAITEMENT
+                commandeDuFil = ++numeroCommande
+                derouleDe = commandeDuFil
+                Etat.modifier { it.copy(toi = "", entendu = "", entenduFinal = true, jarvis = texte, voie = "annonce de Home Assistant", assistant = "Je réponds") }
+                dire(v, texte, "annonce") { retourAuRepos() }
+            }
+        } catch (_: java.util.concurrent.RejectedExecutionException) {
+        }
+    }
+
+    /** Dit [texte] puis lance [suite]. Sous l'orbe, il commence vide et se remplit au fil de la voix. */
+    private fun dire(v: TextToSpeech, texte: String, id: String, suite: () -> Unit) {
+        texteDit = texte
+        Etat.modifier { it.copy(parole = "", paroleFinLe = 0L) }
+        finLecture = suite
+        if (couperParole) {
+            // Écoute attentive : le mot de réveil peut couper la réponse (guetterPendantReponse).
+            reveilAReinitialiser = true
+            sourdJusqua = SystemClock.elapsedRealtime() + 400
+            phase = Phase.REPONSE
+        }
+        // Refus immédiat du moteur de voix : aucun rappel ne viendrait, l'assistant resterait bloqué.
+        if (v.speak(texte, TextToSpeech.QUEUE_FLUSH, null, id) != TextToSpeech.SUCCESS) {
+            finParole()
+            lectureTerminee()
+        }
+    }
+
     private fun comprendre(texteEntendu: String, d: DictionnaireLocal, debut: Long) {
         // Routines (0.40.0, S-R3) : avant tout le reste, comme sur le serveur. Une phrase de routine est reconnue ici
         // (liste reçue du serveur), exécutée et jugée par lui. Une demande de création ou de gestion, ou la réponse
@@ -1468,16 +1522,7 @@ class MoteurLocal(
         val v = voix
         texteDit = reponse
         if (v != null && voixPrete && !muet) {
-            // Sous l'orbe, la réponse commence vide et se remplit au fil de la voix.
-            Etat.modifier { it.copy(parole = "", paroleFinLe = 0L) }
-            finLecture = { apresReponse() }
-            if (couperParole) {
-                // Écoute attentive : le mot de réveil peut couper la réponse (guetterPendantReponse).
-                reveilAReinitialiser = true
-                sourdJusqua = SystemClock.elapsedRealtime() + 400
-                phase = Phase.REPONSE
-            }
-            v.speak(reponse, TextToSpeech.QUEUE_FLUSH, null, "reponse")
+            dire(v, reponse, "reponse") { apresReponse() }
         } else {
             Etat.modifier { it.copy(parole = reponse, paroleFinLe = SystemClock.elapsedRealtime()) }
             apresReponse()

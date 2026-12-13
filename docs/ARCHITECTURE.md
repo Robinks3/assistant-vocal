@@ -393,6 +393,7 @@ même si une voie oubliait la liste des domaines interdits. Un corps qui n'est p
 | `appairer`, `refuser_appareil`, `revoquer` | Administrateur vers serveur | `id` (`appairer` accepte `role` parmi `habitant`, `partage`, `invite` et `personne`) | `appareils`. Une révocation ferme aussitôt les connexions de cet appareil (code 4001). `administrateur` n'est jamais attribuable (refus) |
 | `changer_role`, `changer_personne` | Administrateur vers serveur | `id`, `role` ou `personne` | `appareils`, ou un refus. La personne doit être un habitant connu. Tout message réservé à un administrateur est refusé aux autres rôles (rôle effectif, `acces.role_effectif`) |
 | `appairage_demande` | Serveur vers les administrateurs | `id`, `nom`, `code` | L'appli affiche une notification |
+| `annonce` (0.63.0) | Serveur vers les appareils, sauf les invités | `id`, `titre`, `texte`, `heure`, `voix`, `duree_s` | L'appli l'affiche, et la dit si `voix` est vrai. Voir `poc/annonces.py` |
 | `appairage` | Serveur vers le nouvel appareil, sur `/appairage` | `code`, `id`, `message` | |
 | `appaire` | Idem | `jeton`, `nom` | Connexion fermée ensuite |
 | `appairage_refuse` | Idem | aucun | Connexion fermée |

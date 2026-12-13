@@ -60,6 +60,13 @@
     "fichiers_max": 5,
     "phrases_dans_la_console": false
   },
+  "annonces": {
+    "actives": true,
+    "silence": {
+      "debut": "22:00",
+      "fin": "08:00"
+    }
+  },
   "administration": {
     "utilisateurs_ha": [
       "0123456789abcdef0123456789abcdef"

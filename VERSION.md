@@ -4,6 +4,17 @@ Journal du serveur (`poc/`) et de l'appli Home Assistant (`ha-app/`). L'appli An
 `android/VERSION.md`. La version s'affiche au démarrage du serveur et dans les capacités annoncées aux
 satellites.
 
+## 0.63.0 (2026-12-13), annonces de Home Assistant
+
+Une automatisation de Home Assistant fait parler l'assistant en émettant l'événement `assistant_vocal_annonce`
+(`texte`, `titre` et `reserve` facultatifs). Appli Android 0.57.0.
+- `poc/annonces.py` : abonnement à l'API WebSocket de Home Assistant, par le superviseur dans l'appli HA. Aucun port
+  ouvert de plus, reconnexion seule après un redémarrage de Home Assistant. Une annonce n'est jamais comprise comme une commande.
+- Section `annonces` de `maison.json` (`actives`, `silence` avec `debut` et `fin`) : pendant le silence, l'annonce est
+  affichée sans être dite. Section absente : fonction éteinte.
+- Jamais envoyée à un invité. Avec `reserve`, seulement aux appareils administrateurs. Le texte n'est pas écrit au journal.
+- Tests : `test_annonces.py` (30).
+
 ## Dépôt (2026-12-06), vue 3D réaliste dans la page en service, sans changement de version du serveur
 
 `carte/3d/generer_3d.py` range la cuisson de `carte/realiste/` de la configuration en morceaux `.js` de 3 Mo au plus
