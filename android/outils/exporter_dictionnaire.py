@@ -89,7 +89,9 @@ def main():
             indice = len(modeles)
             modeles.append({"actions": actions, "reponse": cmd.get("reponse", "C'est fait."),
                             "source": "commandes.yaml", "ligne": numero_ligne(lignes, motif, debut_commandes),
-                            "motif": motif})
+                            "motif": motif,
+                            # Commande à question (appli 0.58.0) : clés absentes quand elles ne servent pas.
+                            **{k: True for k in ("question", "apres_question") if cmd.get(k) is True}})
             for forme in developper(motif):
                 for cle, valeurs in remplir(normaliser(forme)):
                     if cle not in vus:

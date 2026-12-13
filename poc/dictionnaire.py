@@ -198,6 +198,10 @@ class Dictionnaire:
                                  for f in developper(motif)]
         self.formes = {}  # forme normalisée -> (commande, valeurs des emplacements)
         for cmd in donnees["commandes"]:
+            # « oui », « non » d'une commande à question (appli 0.58.0) : seul le mode « Cet appareil » rouvre le micro.
+            # Ici, « non » garde son sens de correction.
+            if cmd.get("apres_question") is True:
+                continue
             for motif in cmd["phrases"]:
                 for forme in developper(motif):
                     for texte, valeurs in self._remplir(normaliser(forme), emplacements):

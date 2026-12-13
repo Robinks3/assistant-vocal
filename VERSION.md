@@ -4,6 +4,12 @@ Journal du serveur (`poc/`) et de l'appli Home Assistant (`ha-app/`). L'appli An
 `android/VERSION.md`. La version s'affiche au démarrage du serveur et dans les capacités annoncées aux
 satellites.
 
+## 0.63.1 (2026-12-13), commandes à question
+
+Correctif. Les phrases marquées `apres_question` dans `commandes.yaml` sont ignorées par le serveur : elles ne valent que
+pour l'appli 0.58.0, juste après une question. « non » garde ici son sens de correction.
+- Tests : `test_question.py`.
+
 ## 0.63.0 (2026-12-13), annonces de Home Assistant
 
 Une automatisation de Home Assistant fait parler l'assistant en émettant l'événement `assistant_vocal_annonce`

@@ -35,6 +35,10 @@ class DictionnaireLocal(j: JSONObject, appris: JSONObject? = null) {
         val ligne: Int get() = modele.optInt("ligne")
         val motif: String get() = modele.optString("motif")
         val appris: Boolean get() = modele.optBoolean("appris", false)
+        /** La réponse est une question (0.58.0) : le micro se rouvre après elle, sans mot de réveil. */
+        val question: Boolean get() = modele.optBoolean("question", false)
+        /** Phrase qui ne vaut que juste après une question (« oui », « non »), ignorée le reste du temps. */
+        val apresQuestion: Boolean get() = modele.optBoolean("apres_question", false)
 
         /** Actions du modèle, emplacements remplacés comme str.format côté serveur. */
         val actions: JSONArray

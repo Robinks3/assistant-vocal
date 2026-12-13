@@ -846,6 +846,12 @@ Une action est un objet, ou une liste d'objets pour plusieurs actions :
 (`entity_id: "script.aspirer_{piece}"`). Les accolades d'une valeur texte sont donc réservées aux
 emplacements. `reponse` est dite après coup (par défaut : "C'est fait.").
 
+Une commande qui a un effet durable peut demander confirmation (appli 0.58.0, mode « Cet appareil »). Avec
+`question: true`, le micro se rouvre après `reponse`, sans mot de réveil. Avec `apres_question: true`, une commande ne
+vaut que dans la minute qui suit cette question, ce qui laisse « oui » et « non » libres le reste du temps. Le serveur
+ignore ces commandes : prévoir aussi une phrase complète, comme « confirme la machine ». L'action de la question ne fait
+que préparer la demande dans Home Assistant, celle du « oui » l'exécute.
+
 Les actions du dictionnaire ne passent pas par la liste blanche des services du LLM : elles sont écrites à
 la main. Chacune passe par la sécurité en dur avant l'envoi.
 

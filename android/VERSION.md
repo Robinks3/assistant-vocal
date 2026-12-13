@@ -6,6 +6,14 @@ téléphones. La version et la date de compilation s'affichent dans la couche de
 tablette (un toucher dans le noir), dans l'en-tête des réglages, en pied de l'écran du téléphone et dans la
 notification du service.
 
+## 0.58.0 (2026-12-13), commandes à question
+
+Mineure (versionCode 99). Demande du propriétaire : lancer le sèche-linge en disant ce qu'on y met, avec confirmation.
+- `commandes.yaml` : une commande avec `question: true` rouvre le micro après sa réponse, sans mot de réveil. Les
+  commandes `apres_question: true` (« oui », « non ») ne valent que dans la minute qui suit cette question.
+- Pas de question après un refus, en essai, ou quand l'action dynamique n'avait rien à faire.
+- Tests : `QuestionCommandeTest`.
+
 ## 0.57.0 (2026-12-13), annonces de Home Assistant
 
 Mineure (versionCode 98). Demande du propriétaire : être prévenu par l'assistant quand une machine a fini. Avec un

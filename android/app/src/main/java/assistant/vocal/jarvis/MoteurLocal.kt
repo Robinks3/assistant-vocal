@@ -803,7 +803,13 @@ class MoteurLocal(
         }
     }
 
+    /** La commande en cours attend « oui » ou « non » (clé `question` de commandes.yaml, 0.58.0). */
+    @Volatile private var questionPosee = false
+    /** Fin de la dernière question posée, 0 quand aucune n'attend. */
+    @Volatile private var questionLe = 0L
+
     private fun comprendre(texteEntendu: String, d: DictionnaireLocal, debut: Long) {
+        questionPosee = false
         // Routines (0.40.0, S-R3) : avant tout le reste, comme sur le serveur. Une phrase de routine est reconnue ici
         // (liste reçue du serveur), exécutée et jugée par lui. Une demande de création ou de gestion, ou la réponse
         // « oui » ou « non » à un brouillon, ne va jamais au LLM ordinaire, qui agirait sur-le-champ.
@@ -847,7 +853,11 @@ class MoteurLocal(
         val t0 = SystemClock.elapsedRealtime()
         val chemin = d.parcourir(r.texte)
         val msDico = SystemClock.elapsedRealtime() - t0
-        val trouve = chemin.trouve
+        // « oui » et « non » d'une commande ne valent que juste après sa question. Sinon la phrase suit la chaîne
+        // ordinaire, où « non » corrige la dernière action.
+        val attendue = QuestionCommande.valable(questionLe, SystemClock.elapsedRealtime())
+        questionLe = 0L
+        val trouve = chemin.trouve?.takeIf { attendue || !it.forme.apresQuestion }
         dernierChemin = chemin
         ajouterEtape("Dictionnaire", decrireChemin(chemin, d.taille), if (trouve != null) Etat.Statut.OK else Etat.Statut.ECHEC, msDico)
         val faits = ArrayList<String>()
@@ -950,6 +960,8 @@ class MoteurLocal(
                 erreur = llm.erreur
             }
         }
+        // Question posée seulement si l'action est partie : pas après un refus, ni quand il n'y avait rien à faire.
+        questionPosee = trouve != null && trouve.forme.question && reel && !erreur && faits.isNotEmpty()
         terminer(r.texte, comprisPar.ifEmpty { "rien" }, detail, faits, reponse.ifBlank { "Je n'ai pas compris." },
             SystemClock.elapsedRealtime() - debut, erreur)
         if (trouve == null) noterManque(chemin, comprisPar.ifEmpty { "rien" }, detail, faits, reponse)
@@ -1559,8 +1571,13 @@ class MoteurLocal(
      * Sinon retour au repos.
      */
     private fun apresReponse() {
+        val question = questionPosee
+        questionPosee = false
         if (annulee()) return
-        if (routines.confirmationEnAttente(SystemClock.elapsedRealtime())) {
+        if (question) questionLe = SystemClock.elapsedRealtime()
+        if (question && !muet) {
+            commencerEcoute("réponse attendue à une question")
+        } else if (routines.confirmationEnAttente(SystemClock.elapsedRealtime())) {
             commencerEcoute("réponse attendue à la proposition de routine")
         } else {
             retourAuRepos()
