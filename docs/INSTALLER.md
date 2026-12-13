@@ -779,6 +779,9 @@ serveur, sans modèle local lourd : elle transcrit par Speech-to-Phrase, parle p
 de réveil par openWakeWord, trois applis Wyoming de Home Assistant, et répond par Claude. Elle sert de
 passerelle Home Assistant au mode Cet appareil. Elle ne sait faire ni la vision ni la santé.
 
+Cette étape suppose un superviseur (Home Assistant OS). Si Home Assistant tourne dans Docker, suivez plutôt
+[ha-app/conteneur/README.md](../ha-app/conteneur/README.md).
+
 ### Accès SSH
 
 `deployer.sh` et `configurer-options.py` se connectent par l'alias SSH donné par `reseau.ssh_ha` de

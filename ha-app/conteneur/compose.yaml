@@ -1,0 +1,52 @@
+# Assistant vocal à côté d'un Home Assistant installé en conteneur, sans superviseur (0.64.0).
+# Voir README.md de ce dossier. Aucun secret ici : ils sont dans jeton-ha.env et secrets.env, écrits par saisir-cles.sh et
+# lisibles par leur seul propriétaire.
+name: assistant-vocal
+
+services:
+  assistant:
+    image: assistant-vocal:${ASSISTANT_VERSION:?version de l'image dans .env}
+    container_name: assistant-vocal
+    restart: unless-stopped
+    pull_policy: never
+    env_file: [jeton-ha.env, secrets.env]
+    environment:
+      TZ: ${FUSEAU:-Europe/Paris}
+      HA_URL: http://host.docker.internal:8123
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    # Seul le port chiffré sort de la machine. Le port en clair (8765) reste dans le réseau des conteneurs.
+    ports: ["8766:8766"]
+    volumes: ["./donnees:/data"]
+    mem_limit: 512m
+    logging: &journal {driver: json-file, options: {max-size: 5m, max-file: "3"}}
+    depends_on: [piper, phrases]
+
+  # Voix. Le nom core-piper est celui que le serveur attend (celui de l'appli Piper de Home Assistant).
+  piper:
+    image: rhasspy/wyoming-piper:2.5.6
+    container_name: assistant-piper
+    restart: unless-stopped
+    command: ["--voice", "${VOIX:-fr_FR-siwis-medium}"]
+    volumes: ["./piper:/data"]
+    networks: {default: {aliases: [core-piper]}}
+    mem_limit: 512m
+    logging: *journal
+
+  # Reconnaissance des phrases connues de Home Assistant. Elle ne reçoit que le jeton de Home Assistant. Le programme ne
+  # l'accepte qu'en argument : lancer-phrases.py le lui passe dans le processus, il n'apparaît donc pas dans ps.
+  phrases:
+    image: rhasspy/wyoming-speech-to-phrase:1.4.3
+    container_name: assistant-phrases
+    restart: unless-stopped
+    env_file: [jeton-ha.env]
+    environment:
+      TZ: ${FUSEAU:-Europe/Paris}
+      HA_WEBSOCKET: ws://host.docker.internal:8123/api/websocket
+    working_dir: /usr/src
+    entrypoint: [".venv/bin/python3", "/lancer-phrases.py"]
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    volumes: ["./lancer-phrases.py:/lancer-phrases.py:ro", "./phrases/models:/models", "./phrases/train:/train"]
+    networks: {default: {aliases: [core-speech-to-phrase]}}
+    mem_limit: 768m
+    cpu_shares: 512
+    logging: *journal

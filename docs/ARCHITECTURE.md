@@ -106,6 +106,7 @@ retenue. Les essais suivent un délai croissant (1 s, 2 s, 4 s, 8 s, puis 15 s, 
 | `jarvis/config.yaml` | Manifeste de l'appli `local_jarvis` : version, `arch: amd64` et `aarch64`, ports 8765 et 8766, options (`anthropic_api_key`, `satellite_jeton`, `essai`, `ancien_acces`, `stt_api_*`) |
 | `jarvis/Dockerfile`, `jarvis/requirements.txt` | Image `python:3.12-slim`, sans OpenCV ni modèle de transcription |
 | `jarvis/app/demarrage.py` | Options vers variables : `JARVIS_PROFIL=ha`, `JARVIS_DONNEES=/data`, `ASSISTANT_VOCAL_CONFIG=/app/config`, `HA_URL=http://supervisor/core`, jeton du superviseur, `LLM_FOURNISSEUR=claude`, puis lance `serveur_satellite.py` |
+| `conteneur/` | Même serveur à côté d'un Home Assistant en conteneur, sans superviseur : installation, Piper et Speech-to-Phrase, saisie des clés |
 | `deployer.sh` | Copie les modules de `poc/`, `maison.json`, `commandes.yaml`, Silero et les phrases apprises, puis les pousse par SSH (`reseau.ssh_ha`) dans `/local_apps/jarvis` |
 | `configurer-options.py` | Envoie les options depuis `poc/.env` par l'API du superviseur, sans afficher les secrets |
 | `configurer-ha.py` | Pousse dans Home Assistant les alias, l'exposition à Assist et une automatisation à déclencheurs vocaux tirée du dictionnaire, pour que Speech-to-Phrase connaisse les commandes |

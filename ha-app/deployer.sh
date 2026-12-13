@@ -3,7 +3,17 @@
 # Copie le code du POC, la configuration de la maison (maison.json et dictionnaire) et les phrases apprises du
 # PC comme graines. Aucun secret ici :
 # la clé et le jeton se règlent dans les options de l'appli (voir configurer-options.py).
+# Avec --dossier <chemin>, rien n'est envoyé : l'appli assemblée est écrite dans ce dossier, neuf ou vide, pour
+# fabriquer l'image d'un conteneur seul (ha-app/conteneur/). Les phrases apprises du PC n'y sont pas copiées : elles
+# viennent d'une autre maison.
 set -euo pipefail
+DOSSIER=""
+if [ "${1:-}" = "--dossier" ]; then
+    DOSSIER="${2:?--dossier attend un chemin}"
+    if [ -d "$DOSSIER" ] && [ -n "$(ls -A "$DOSSIER")" ]; then echo "$DOSSIER n'est pas vide." >&2; exit 1; fi
+elif [ $# -gt 0 ]; then
+    echo "Usage : deployer.sh [--dossier <chemin>]" >&2; exit 1
+fi
 ICI="$(cd "$(dirname "$0")" && pwd)"
 POC="$ICI/../poc"
 ETAPE="$(mktemp -d)"
@@ -50,6 +60,11 @@ if [ -f "$MAISON/genere/android/maison3d/vue3d.html" ]; then
     mkdir -p "$ETAPE/app/config/genere/android/maison3d" && cp "$MAISON/genere/android/maison3d/vue3d.html" "$ETAPE/app/config/genere/android/maison3d/"
 fi
 mkdir -p "$ETAPE/app/modeles" && cp "$POC/modeles/silero_vad.onnx" "$ETAPE/app/modeles/"
+if [ -n "$DOSSIER" ]; then
+    mkdir -p "$DOSSIER" && cp -r "$ETAPE/." "$DOSSIER/" && rm -rf "$ETAPE"
+    echo "appli assemblée dans $DOSSIER"
+    exit 0
+fi
 [ -f "$POC/commandes_apprises.yaml" ] && cp "$POC/commandes_apprises.yaml" "$ETAPE/app/"
 tar -C "$ETAPE" -cf - . | ssh "$SSH_HA" 'rm -rf /local_apps/jarvis && mkdir -p /local_apps/jarvis && tar --no-same-owner -C /local_apps/jarvis -xf - && chown -R root:root /local_apps/jarvis && ls /local_apps/jarvis'
 rm -rf "$ETAPE"

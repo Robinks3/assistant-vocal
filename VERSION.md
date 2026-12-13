@@ -4,6 +4,15 @@ Journal du serveur (`poc/`) et de l'appli Home Assistant (`ha-app/`). L'appli An
 `android/VERSION.md`. La version s'affiche au démarrage du serveur et dans les capacités annoncées aux
 satellites.
 
+## 0.64.0 (2026-12-13), à côté d'un Home Assistant en conteneur
+
+L'assistant s'installe aussi là où Home Assistant tourne dans Docker sans superviseur, donc sans boutique d'applis.
+- `ha-app/conteneur/` : `installer.sh` construit l'image sur la machine, `compose.yaml` ajoute Piper et Speech-to-Phrase,
+  `saisir-cles.sh` demande les clés sur place. Seul le port chiffré 8766 est publié, l'ancien accès en clair est fermé.
+- `demarrage.py` : sans `SUPERVISOR_TOKEN`, les réglages viennent des variables du conteneur. Sous superviseur, rien ne change.
+- `deployer.sh --dossier <chemin>` : assemble l'appli sans l'envoyer.
+- Tests : `test_conteneur.py`.
+
 ## Dépôt (2026-12-13), terrasses et balcons dans la vue 3D, sans changement de version du serveur
 
 - Type de pièce `exterieur` dans `pieces.json` : pas de mur, de plinthe ni de plafond, seulement ses `garde_corps`.
