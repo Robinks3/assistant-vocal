@@ -4,6 +4,18 @@ Journal du serveur (`poc/`) et de l'appli Home Assistant (`ha-app/`). L'appli An
 `android/VERSION.md`. La version s'affiche au démarrage du serveur et dans les capacités annoncées aux
 satellites.
 
+## 0.65.0 (2026-12-13), client web en conteneur et dictionnaire réparé
+
+Le client web s'ouvre aussi à côté d'un Home Assistant en conteneur : `PORT_WEB` dans `.env` (coupé par défaut), publié sur la
+boucle locale de la machine seulement. `code-web.sh` donne le code du premier navigateur. Sous superviseur, rien ne change.
+
+Correctif. `configurer-ha.py` plantait sur un emplacement dont la valeur est un nombre (température), et laissait tel quel un
+emplacement placé dans une liste (couleur). Il remplit désormais les actions avec la fonction du serveur.
+Il plantait aussi sur les commandes calculées par le serveur (« plus chaud ») : leurs phrases sont apprises, sans action dans
+Home Assistant. Les phrases `apres_question` ne sont plus transférées.
+- `ha-app/conteneur/envoyer-dictionnaire.sh` : envoie le dictionnaire depuis le conteneur, le jeton ne quitte pas la machine.
+- Tests : `test_configurer_ha.py`, `test_conteneur.py`.
+
 ## 0.64.0 (2026-12-13), à côté d'un Home Assistant en conteneur
 
 L'assistant s'installe aussi là où Home Assistant tourne dans Docker sans superviseur, donc sans boutique d'applis.

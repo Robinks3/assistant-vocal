@@ -11,7 +11,9 @@ la machine, `reseau.ha_url` vaut `http://host.docker.internal:8123`.
 2. Dans Home Assistant : votre profil, onglet Sécurité, créer un jeton d'accès longue durée.
 3. Sur la machine, dans un vrai terminal : `~/assistant-vocal/saisir-cles.sh`. Les clés restent sur la machine, dans
    deux fichiers lisibles par leur seul propriétaire. Sans clé Anthropic, seules les commandes connues marchent.
-4. Premier appareil : l'écran Appareils et accès demande un code, lisible par `docker logs assistant-vocal`.
+4. Depuis le PC, même variable : `bash ha-app/conteneur/envoyer-dictionnaire.sh --essai`, puis sans `--essai`. Les
+   commandes deviennent une automatisation de Home Assistant, dont Speech-to-Phrase apprend les phrases.
+5. Premier appareil : l'écran Appareils et accès demande un code, lisible par `docker logs assistant-vocal`.
 
 Au premier démarrage, Piper et Speech-to-Phrase téléchargent leurs modèles. Pour mettre à jour, relancer l'étape 1.
 Pour tout arrêter : `cd ~/assistant-vocal && docker compose down`, les données restent.
@@ -19,4 +21,11 @@ Pour tout arrêter : `cd ~/assistant-vocal && docker compose down`, les données
 Sur un petit processeur, une voix légère répond deux fois plus vite : ajouter `VOIX=fr_FR-siwis-low` au fichier `.env` de la
 machine (mesuré sur un Atom à deux cœurs : 1,3 s par phrase au lieu de 2,7). `FUSEAU` s'y règle aussi.
 
-Limites : pas de page d'administration (elle ne fait confiance qu'au relais du superviseur), pas de client web.
+## Client web
+
+Coupé par défaut. Ajouter `PORT_WEB=8767` au fichier `.env` de la machine, puis `docker compose up -d`. Il n'est publié que sur
+la boucle locale de la machine. Depuis un PC, avec le même port des deux côtés (le serveur contrôle le nom et le port) :
+`ssh -N -L 127.0.0.1:8767:127.0.0.1:8767 <machine>`, puis http://localhost:8767. Pour un téléphone, voir
+`docs/ACCES-TAILSCALE.md`. Le premier navigateur s'associe avec le code que donne `~/assistant-vocal/code-web.sh`.
+
+Limites : pas de page d'administration (elle ne fait confiance qu'au relais du superviseur).

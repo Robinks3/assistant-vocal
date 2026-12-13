@@ -13,9 +13,12 @@ services:
     environment:
       TZ: ${FUSEAU:-Europe/Paris}
       HA_URL: http://host.docker.internal:8123
+      # Client web : PORT_WEB dans .env, 0 (coupé) par défaut.
+      JARVIS_PORT_WEB: ${PORT_WEB:-0}
     extra_hosts: ["host.docker.internal:host-gateway"]
-    # Seul le port chiffré sort de la machine. Le port en clair (8765) reste dans le réseau des conteneurs.
-    ports: ["8766:8766"]
+    # Seul le port chiffré sort de la machine. Le port en clair (8765) reste dans le réseau des conteneurs. Le client web
+    # n'est publié que sur la boucle locale : on le joint par un tunnel SSH ou par Tailscale Serve.
+    ports: ["8766:8766", "127.0.0.1:${PORT_WEB:-8767}:${PORT_WEB:-8767}"]
     volumes: ["./donnees:/data"]
     mem_limit: 512m
     logging: &journal {driver: json-file, options: {max-size: 5m, max-file: "3"}}

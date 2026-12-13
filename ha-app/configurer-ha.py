@@ -56,9 +56,12 @@ def nettoyer_motif(motif):
 
 def declencheurs(donnees, apprises):
     """Liste de (phrases, actions, réponse) prêtes pour HA, emplacements développés valeur par valeur."""
+    from dictionnaire import _formater  # même règle que le serveur : nombres, listes et objets compris
     sortie = []
     emplacements = donnees.get("emplacements") or {}
     for cmd in donnees["commandes"]:
+        if cmd.get("apres_question") is True:  # ne vaut que pour l'appli, juste après une question
+            continue
         actions = cmd["action"] if isinstance(cmd["action"], list) else [cmd["action"]]
         noms = sorted({n for p in cmd["phrases"] for n in re.findall(r"\{(\w+)\}", p)})
         if not noms:
@@ -72,8 +75,7 @@ def declencheurs(donnees, apprises):
             if not motif:
                 continue
             phrases = [nettoyer_alternatives(p.replace("{" + nom + "}", f"({motif})")) for p in cmd["phrases"]]
-            acts = [{k: (v.replace("{" + nom + "}", valeur) if isinstance(v, str) else v) for k, v in a.items()}
-                    for a in actions]
+            acts = [_formater(a, {nom: valeur}) for a in actions]
             sortie.append((phrases, acts, cmd.get("reponse")))
     for cmd in apprises:
         actions = cmd["action"] if isinstance(cmd["action"], list) else [cmd["action"]]
@@ -98,10 +100,15 @@ def sans_refus(liste):
     Les actions gardées reprennent les données telles que la sécurité les laisse passer : un volume au-dessus
     du plafond réglé (securite.plafond_volume) part plafonné dans l'automatisation."""
     import securite
+    from commandes_dynamiques import est_dynamique
     from datetime import datetime
     midi = datetime(2026, 1, 1, 14)
     garde = []
     for phrases, actions, reponse in liste:
+        if any(est_dynamique(a) for a in actions):
+            # Calculée par le serveur (« plus chaud ») : phrase apprise, sans action dans Home Assistant.
+            garde.append((phrases, [], f"Cette commande passe par {A.maison.NOM_ASSISTANT}."))
+            continue
         verifiees, refus = [], []
         for a in actions:
             donnees = {k: v for k, v in a.items() if k != "service"}

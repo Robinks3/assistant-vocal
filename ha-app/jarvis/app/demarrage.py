@@ -43,10 +43,11 @@ def lire_options(env, chemin="/data/options.json"):
 
 def preparer(env, options):
     """Écrit dans [env] les variables lues par le serveur."""
+    port_web = env.get("JARVIS_PORT_WEB", "").strip()
     env.update({
         "JARVIS_PROFIL": "ha",
         "JARVIS_DONNEES": "/data",
-        # 0.58.4 : pas de client web ici. Aucun chemin n'y mène (port non publié) et client_web.hote vise le serveur que
+        # 0.58.4 : pas de client web dans l'appli. Aucun chemin n'y mène (port non publié) et client_web.hote vise le serveur que
         # Tailscale Serve publie : un code ouvert dans ce processus y serait refusé.
         "JARVIS_PORT_WEB": "0",
         # Configuration de la maison (maison.json, commandes.yaml), copiée par deployer.sh à chaque déploiement.
@@ -68,6 +69,11 @@ def preparer(env, options):
         # Conteneur seul : HA_URL (sinon reseau.ha_url) et HA_TOKEN restent ceux du conteneur. Pas de page
         # d'administration : elle ne fait confiance qu'au relais du superviseur. Ancien accès fermé.
         env.pop("JARVIS_ADMIN_PORT", None)
+        # Client web (0.65.0), coupé par défaut. Il écoute sur toutes les adresses du conteneur, compose.yaml ne le publie
+        # que sur la boucle locale de la machine.
+        if port_web.isdigit() and int(port_web) > 0:
+            env["JARVIS_PORT_WEB"] = port_web
+            env["JARVIS_ADRESSE_WEB"] = "0.0.0.0"
         env["JARVIS_ANCIEN_ACCES"] = "0"
     for nom in RETIRER_SI_VIDE:
         if not env.get(nom):
@@ -82,6 +88,25 @@ def nom_assistant(chemin="/app/config/maison.json"):
         return (nom.strip() if isinstance(nom, str) else "") or "Assistant"
     except (OSError, ValueError, AttributeError):
         return "Assistant"
+
+
+def proprietaire(chemin="/app/config/maison.json"):
+    """Nom du propriétaire (maison.json), donné au premier navigateur associé."""
+    try:
+        section = json.loads(Path(chemin).read_text(encoding="utf-8")).get("proprietaire")
+        nom = section.get("nom") if isinstance(section, dict) else None
+        return (nom.strip() if isinstance(nom, str) else "") or "Propriétaire"
+    except (OSError, ValueError, AttributeError):
+        return "Propriétaire"
+
+
+def arguments(env, options, nom):
+    """Arguments du serveur. Conteneur seul avec client web : pas de page d'administration, le premier propriétaire
+    s'associe donc par le code écrit dans le dossier de données (sans effet dès qu'un propriétaire existe)."""
+    suite = ["--essai"] if options.get("essai") else []
+    if not sous_superviseur(env) and env.get("JARVIS_PORT_WEB", "0") != "0":
+        suite += ["--amorcer-proprietaire", nom]
+    return suite
 
 
 def bilan(env, options):
@@ -102,8 +127,7 @@ def main():
     if not os.path.exists("/data/commandes_apprises.yaml") and os.path.exists("/app/commandes_apprises.yaml"):
         shutil.copy("/app/commandes_apprises.yaml", "/data/commandes_apprises.yaml")
     print(f"{nom_assistant()} : {bilan(os.environ, options)}", flush=True)
-    arguments = [sys.executable, "/app/serveur_satellite.py"] + (["--essai"] if options.get("essai") else [])
-    os.execv(sys.executable, arguments)
+    os.execv(sys.executable, [sys.executable, "/app/serveur_satellite.py"] + arguments(os.environ, options, proprietaire()))
 
 
 if __name__ == "__main__":

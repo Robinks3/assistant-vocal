@@ -46,6 +46,21 @@ def test_sous_superviseur_rien_ne_change(tmp_path):
     assert env["STT_API_NOM"] == "API" and "SANTE_JETON" not in env
 
 
+def test_client_web_coupe_sauf_demande_en_conteneur_seul():
+    for valeur in ("", "0", "abc", "-1"):
+        env = {"JARVIS_PORT_WEB": valeur}
+        D.preparer(env, D.lire_options(env))
+        assert env["JARVIS_PORT_WEB"] == "0" and "JARVIS_ADRESSE_WEB" not in env
+        assert D.arguments(env, {}, "Sacha") == []
+    env = {"JARVIS_PORT_WEB": "8767"}
+    D.preparer(env, D.lire_options(env))
+    assert (env["JARVIS_PORT_WEB"], env["JARVIS_ADRESSE_WEB"]) == ("8767", "0.0.0.0")
+    assert D.arguments(env, {}, "Sacha") == ["--amorcer-proprietaire", "Sacha"]
+    env = {"SUPERVISOR_TOKEN": "s", "JARVIS_PORT_WEB": "8767"}
+    D.preparer(env, {})
+    assert env["JARVIS_PORT_WEB"] == "0" and D.arguments(env, {}, "Sacha") == []
+
+
 def test_le_bilan_ne_montre_aucune_valeur():
     env = {"HA_TOKEN": "secret-ha", "ANTHROPIC_API_KEY": "secret-cle", "SATELLITE_JETON": "secret-satellite-long"}
     ligne = D.bilan(env, D.lire_options(env))
@@ -60,7 +75,8 @@ def test_phrases_exige_un_jeton():
 
 def test_compose_ne_publie_que_le_port_chiffre_et_cloisonne_les_cles():
     services = yaml.safe_load((CONTENEUR / "compose.yaml").read_text(encoding="utf-8"))["services"]
-    assert [p for s in services.values() for p in s.get("ports", [])] == ["8766:8766"]
+    assert [p for s in services.values() for p in s.get("ports", [])] == [
+        "8766:8766", "127.0.0.1:${PORT_WEB:-8767}:${PORT_WEB:-8767}"]
     assert "secrets.env" not in services["phrases"]["env_file"] and "env_file" not in services["piper"]
     alias = {a for s in services.values() for a in ((s.get("networks") or {}).get("default") or {}).get("aliases", [])}
     serveur = (RACINE / "poc" / "serveur_satellite.py").read_text(encoding="utf-8")
