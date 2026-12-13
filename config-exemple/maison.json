@@ -67,6 +67,28 @@
       "fin": "08:00"
     }
   },
+  "machines": [
+    {
+      "nom": "Sèche-linge",
+      "genre": "sechage",
+      "etat": "sensor.seche_linge_machine_status",
+      "restant": "sensor.seche_linge_temps_restant",
+      "cycle": "input_boolean.seche_linge_cycle_en_cours",
+      "debut": "input_datetime.seche_linge_cycle_debut",
+      "fin": "input_datetime.seche_linge_cycle_fin",
+      "porte": "binary_sensor.seche_linge_porte_ouverte"
+    },
+    {
+      "nom": "Lave-linge",
+      "genre": "lavage",
+      "etat": "sensor.lave_linge_machine_status",
+      "restant": "sensor.lave_linge_temps_restant",
+      "cycle": "input_boolean.lave_linge_cycle_en_cours",
+      "debut": "input_datetime.lave_linge_cycle_debut",
+      "fin": "input_datetime.lave_linge_cycle_fin",
+      "reserve": true
+    }
+  ],
   "administration": {
     "utilisateurs_ha": [
       "0123456789abcdef0123456789abcdef"

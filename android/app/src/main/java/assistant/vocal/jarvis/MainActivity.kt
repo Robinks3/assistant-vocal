@@ -808,6 +808,18 @@ class MainActivity : Activity() {
             toucherLe = SystemClock.elapsedRealtime()
             if (ids.isNotEmpty()) ambiant?.plan?.demoRepos(ids, 20_000L)
         }
+        // Anneaux des machines (0.59.0), sans rien lire ni envoyer, 20 s : `--es demo_machines cours,fini`.
+        i.getStringExtra("demo_machines")?.let { d ->
+            i.removeExtra("demo_machines")
+            val t = System.currentTimeMillis() / 1000
+            val liste = d.split(',').take(Machine.MAX).mapIndexed { n, phase ->
+                val genre = if (n == 0) Machine.Genre.SECHAGE else Machine.Genre.LAVAGE
+                val etat = when (phase) { "pause" -> "pause"; "erreur" -> "error"; "fini" -> "ready"; else -> "running" }
+                Machine(if (n == 0) "Sèche-linge" else "Lave-linge", genre, etat, phase != "fini", 65, t - 6000, t - 720, false, 0L)
+            }
+            toucherLe = SystemClock.elapsedRealtime()
+            ambiant?.demoMachines(liste, 20_000L)
+        }
         val brut = i.getStringExtra("demo_lumieres") ?: return
         i.removeExtra("demo_lumieres")
         val liste = brut.split(',').map { it.trim() }.filter { Regex("""^light\.[a-z0-9_]+$""").matches(it) }

@@ -113,6 +113,7 @@ La configuration décrit la maison, elle ne contient ni secret ni donnée d'usag
 | `routines` | `poc/routines.py`, `poc/assistant.py`, `poc/serveur_satellite.py` | Routines actives avec les limites par défaut décrites plus bas. |
 | `journal` | `poc/assistant.py` | Historique gardé 30 jours, journal des durées limité à 512 Ko sur 5 fichiers, phrases absentes de la console. |
 | `annonces` | `poc/annonces.py` | Aucune annonce venue de Home Assistant. |
+| `machines` | `Machine.kt` | Aucune machine suivie sur l'accueil. |
 | `client_web` | `poc/maison.py`, `poc/serveur_web.py` | Le serveur du client web n'accepte que la boucle locale, sessions de 30 jours. |
 | `fuseau` | `poc/securite.py`, `poc/assistant.py`, `Securite.kt` | `UTC`. |
 | `securite` | `poc/securite.py`, `Securite.kt` | Listes vides. |
@@ -373,6 +374,22 @@ Facultative (serveur 0.63.0, appli 0.57.0). Une automatisation de Home Assistant
 
 `texte` fait 200 caractères au plus. Avec `reserve: true` dans `event_data`, seuls les appareils administrateurs la
 reçoivent. Un invité n'en reçoit jamais.
+
+### `machines`
+
+Facultative (appli 0.59.0). Liste des machines montrées sur l'accueil de la tablette pendant un cycle, puis une heure après sa fin.
+Deux au plus, une entrée incomplète est ignorée.
+
+| Clé | Rôle |
+|---|---|
+| `nom` | Nom affiché. Une annonce titrée « `nom` terminé » n'est pas écrite en double sous l'anneau. |
+| `genre` | `sechage` ou `lavage`, choisit le logo. |
+| `etat` | Capteur dont l'état vaut `running`, `pause`, `error`, `ready` ou `ending`. |
+| `restant` | Capteur du temps restant, en minutes. |
+| `cycle` | `input_boolean` allumé pendant un cycle. |
+| `debut`, `fin` | `input_datetime` (date et heure) écrits au début et à la fin du cycle par une automatisation. |
+| `porte` | Facultatif, `binary_sensor` de la porte : l'ouvrir efface « Terminé ». |
+| `reserve` | `true` : montrée seulement dans l'appli du propriétaire. |
 
 ### `fuseau`
 

@@ -6,6 +6,16 @@ téléphones. La version et la date de compilation s'affichent dans la couche de
 tablette (un toucher dans le noir), dans l'en-tête des réglages, en pied de l'écran du téléphone et dans la
 notification du service.
 
+## 0.59.0 (2026-12-13), suivi des machines sur l'accueil
+
+Mineure (versionCode 100). Demande du propriétaire : voir d'un coup d'œil où en est le linge, seulement quand une machine
+tourne ou vient de finir. Maquette « L'anneau » choisie par lui, avec des logos redessinés.
+- `Machine.kt` et `VueMachines.kt` : un anneau par machine (deux au plus), temps restant, heure de fin, part écoulée du
+  cycle, pause et erreur. « Terminé » reste une heure, ou jusqu'à l'ouverture de la porte ou un toucher.
+- Section facultative `machines` de `maison.json`. Les instants de début et de fin viennent de Home Assistant.
+- Côte à côte et plus bas quand la santé est affichée. L'annonce écrite de fin de cycle n'est plus doublée sous l'anneau.
+- Tests : `MachineTest`. Démonstration : `--es demo_machines cours,fini`.
+
 ## 0.58.0 (2026-12-13), commandes à question
 
 Mineure (versionCode 99). Demande du propriétaire : lancer le sèche-linge en disant ce qu'on y met, avec confirmation.

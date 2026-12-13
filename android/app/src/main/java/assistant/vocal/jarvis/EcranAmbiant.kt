@@ -11,6 +11,7 @@ import android.widget.LinearLayout
 import java.text.SimpleDateFormat
 import java.time.LocalDate
 import java.time.LocalTime
+import java.time.ZoneId
 import java.time.ZonedDateTime
 import java.util.Calendar
 import java.util.Date
@@ -178,10 +179,13 @@ internal class EcranAmbiant(private val ctx: Context) {
         visibility = View.GONE
         setOnClickListener { Etat.modifier { it.copy(annonces = emptyList()) } }
     }
+    /** Machines en cycle ou qui viennent de finir (0.59.0). Un toucher efface celles qui ont fini. */
+    private val machines = VueMachines(ctx).apply { visibility = View.GONE }
     private val colRepos = lignes().apply {
         addView(blocMeteo)
         addView(ligneAir)
         addView(sante)
+        addView(machines)
         addView(panne)
         addView(bref)
         addView(annonces)
@@ -366,6 +370,8 @@ internal class EcranAmbiant(private val ctx: Context) {
         // Bloc santé : 28 px sous la météo, avec sa marge de toucher de 12 px tout autour (maquette `SanteMelange`).
         sante.echelle = s
         lp(sante, 28f, -VueSanteAccueil.MARGE)
+        machines.echelle = s
+        lp(machines, 28f)
         panne.taille(24f * s)
         lp(panne, 44f)
         bref.taille(24f * s)
@@ -549,6 +555,7 @@ internal class EcranAmbiant(private val ctx: Context) {
         majPlan(maintenant)
         placerOrbe(zonePlan)
         majZone(e, maintenant)
+        majMachines(e, maintenant)
         majMusiqueVisible(maintenant)
         majService(e, maintenant)
         plan.maj(e.lumieres, e.quiParle())
@@ -830,6 +837,41 @@ internal class EcranAmbiant(private val ctx: Context) {
         }
     }
 
+    /**
+     * Anneaux des machines (0.59.0). Ils passent côte à côte avec la santé ou la couche de service, et à deux avec une
+     * panne ou une annonce. Ils s'effacent quand la couche de service s'ajoute à la santé ou à une annonce.
+     */
+    private fun majMachines(e: Etat.Instantane, maintenant: Long) {
+        val t = System.currentTimeMillis() / 1000
+        val lues = if (maintenant < demoMachinesJusqua) demoMachines else e.machines
+        val vues = lues.mapNotNull { it.vue(t, e.machinesEffacees[it.nom] ?: 0L, ZoneId.systemDefault()) }
+        val service = maintenant < serviceJusqua
+        val annonce = annonces.visibility == View.VISIBLE
+        machines.compact = santeMontree || service || (vues.size > 1 && (annonce || panne.visibility == View.VISIBLE))
+        machines.machines = vues
+        machines.visibility = if (vues.isEmpty() || (service && (santeMontree || annonce))) View.GONE else View.VISIBLE
+        val finies = vues.filter { it.phase == Machine.Phase.FINI }.map { it.nom }
+        if (finies.isEmpty()) {
+            machines.setOnClickListener(null)
+            machines.isClickable = false
+        } else {
+            machines.setOnClickListener {
+                val fins = lues.filter { m -> m.nom in finies }.associate { m -> m.nom to m.fin }
+                Etat.modifier { x -> x.copy(machinesEffacees = x.machinesEffacees + fins) }
+            }
+        }
+    }
+
+    private var demoMachines: List<Machine> = emptyList()
+    private var demoMachinesJusqua = 0L
+
+    /** Démonstration de l'appli de débogage : [liste] montrée [dureeMs] à la place des vraies machines. */
+    fun demoMachines(liste: List<Machine>, dureeMs: Long) {
+        demoMachines = liste
+        demoMachinesJusqua = SystemClock.elapsedRealtime() + dureeMs
+        rafraichir()
+    }
+
     private var demoSanteJusqua = 0L
     private val revoirSante = Runnable { if (santeMontree) majSante(dernier, SystemClock.elapsedRealtime()) }
 
@@ -887,7 +929,7 @@ internal class EcranAmbiant(private val ctx: Context) {
         val dessin = MeteoTexte.picto(e.meteo?.code ?: "", nuit)
         val b = if (e.bref.isNotEmpty() && maintenant - e.brefLe < EcranAmbiantDelais.BREF_MS && panne.visibility != View.VISIBLE) e.bref else ""
         val air = lignePieces(e)
-        val dites = Annonce.affichage(e.annonces, maintenant)
+        val dites = Annonce.affichage(Machine.sansDoublon(e.annonces, e.machines, System.currentTimeMillis() / 1000, e.machinesEffacees), maintenant)
         val cle = "$date|$temp|$p|$dessin|$b|$air|$dites"
         if (cle == cleRepos) return
         cleRepos = cle

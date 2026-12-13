@@ -39,6 +39,10 @@ class Maison(
     private val noms = ConcurrentHashMap<String, String>()
     private val identifiants = AtomicLong(0)
     @Volatile private var ferme = false
+    /** Machines suivies sur l'accueil (0.59.0), celles marquées `reserve` seulement dans l'appli du propriétaire. */
+    private val machines = Machine.reglages(
+        ConfigMaison.json.optJSONArray("machines"), BuildConfig.UTILISATEUR.equals(ConfigMaison.NOM_PROPRIETAIRE, ignoreCase = true),
+    )
 
     fun demarrer() {
         // 0.24.0 : volume lu pour changer un volume_up en volume_set plafonné (Securite.monterSansDepasser).
@@ -245,7 +249,7 @@ class Maison(
             {%- for s in states.media_player if s.state in ['playing', 'paused'] -%}
             {%- set ns.m = ns.m + [{'id': s.entity_id, 'nom': s.name, 'etat': s.state, 'zone': area_id(s.entity_id) or '', 'piece': area_name(s.entity_id) or '', 'titre': s.attributes.media_title or '', 'artiste': s.attributes.media_artist or '', 'membres': s.attributes.group_members or [], 'image': s.attributes.entity_picture or '', 'position': s.attributes.media_position or 0, 'duree': s.attributes.media_duration or 0, 'maj': as_timestamp(s.attributes.media_position_updated_at, 0) if s.attributes.media_position_updated_at else 0, 'volume': s.attributes.volume_level or 0, 'suivant': s.attributes.media_next_title or ''}] -%}
             {%- endfor -%}
-            {{ {'lumieres': ns.l, 'medias': ns.m} | tojson }}
+            {{ {'lumieres': ns.l, 'medias': ns.m, 'machines': ${Machine.modele(machines)}} | tojson }}
         """.trimIndent()
         val r = p.requete("POST", "/api/template", JSONObject().put("template", modele))
         if (!r.ok) return
@@ -287,7 +291,7 @@ class Maison(
             }
         }
         val medias = regrouperLecteurs(lecteurs)
-        Etat.modifier { it.copy(maison = Etat.Maison(n, medias, pieces), lecteurs = cartes) }
+        Etat.modifier { it.copy(maison = Etat.Maison(n, medias, pieces), lecteurs = cartes, machines = Machine.lire(machines, j.optJSONArray("machines"))) }
     }
 
     // ------------------------------------------------------------ musique (0.16.2)

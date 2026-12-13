@@ -171,6 +171,10 @@ object Etat {
         val brefLe: Long = 0L,
         /** Annonces de Home Assistant à l'écran (0.57.0), la plus récente en tête. */
         val annonces: List<Annonce> = emptyList(),
+        /** Machines suivies (0.59.0), telles que lues dans Home Assistant, en cycle ou non. */
+        val machines: List<Machine> = emptyList(),
+        /** Fins de cycle effacées d'un toucher : nom de la machine vers l'instant de la fin. */
+        val machinesEffacees: Map<String, Long> = emptyMap(),
         /** Mode « Cet appareil » : état lisible de la passerelle Home Assistant, et sa disponibilité. */
         val passerelle: String = "",
         val passerelleDispo: Boolean = false,
