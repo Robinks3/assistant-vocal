@@ -26,7 +26,7 @@ import serveur_web  # noqa: E402
 sys.path.insert(0, str(OUTIL.parent))
 import verifier_mise_en_page as outil  # noqa: E402
 
-GABARITS = {"{{version_client}}": "0.11.0", "{{version_serveur}}": "0.58.0", "{{date}}": "27/10/2026",
+GABARITS = {"{{version_client}}": "0.12.0", "{{version_serveur}}": "0.58.0", "{{date}}": "27/10/2026",
             "{{nom_assistant}}": "Iris"}
 QR = ("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='200' height='200'>"
       "<rect width='200' height='200' fill='white'/><rect x='20' y='20' width='160' height='160' fill='black'/></svg>")
@@ -365,6 +365,7 @@ I_FERMER = _svg("M6 6l12 12M18 6 6 18")
 I_COCHE = _svg("m5 12.5 4.5 4.5L19 7.5")
 I_BOUCLIER = _svg("M12 3 4.5 6v5.5c0 4.5 3 8 7.5 9.5 4.5-1.5 7.5-5 7.5-9.5V6z")
 I_TELE = _svg("M9 21h6M12 17v4", rect=True)
+I_CLIM = _svg("M12 3v18M4.2 7.5l15.6 9M19.8 7.5l-15.6 9", "M9.5 4.5 12 7l2.5-2.5M9.5 19.5 12 17l2.5 2.5")
 I_AIR = _svg("M3 9h11a3 3 0 1 0-3-3", "M3 14h15a3 3 0 1 1-3 3", "M3 19h6")
 I_LECTURE = _svg("M8 5v14l11-7z")
 I_PAUSE = _svg("M8 5v14M16 5v14")
@@ -413,6 +414,20 @@ def ligne_tele(nom, texte, allumee, injoignable=False):
     ouvre = "" if injoignable else chevron(nom)
     return (f'<div class="rangee"><span class="puce puce--assistant">{I_TELE}</span>'
             f'<div class="texte"><b>{nom}</b><span>{sous}</span></div>{commutateur(nom, allumee, injoignable)}{ouvre}</div>')
+
+
+def ligne_clim(nom, texte, allumee):
+    return ligne_tele(nom, texte, allumee).replace(I_TELE, I_CLIM)
+
+
+def volet_clim(nom, allumee=True, pied=""):
+    """Volet de la climatisation : la température demandée, ou la phrase de la climatisation éteinte."""
+    puce = f'<span class="puce puce--assistant">{I_CLIM}</span>'
+    if not allumee:
+        return _feuille(nom, puce, "Éteinte",
+                        '<p class="secondaire">Allumez la climatisation pour régler la température.</p>', pied)
+    return _feuille(nom, puce, "Allumée, réglée sur 21,5 °C", glisseur(
+        1, "Température demandée", "21,5 °C", 16, 30, 21.5, rempli=True, bornes=("16 °C", "30 °C")), pied)
 
 
 def mesure(classe, avant, gras="", apres=""):
@@ -776,6 +791,14 @@ def variantes_maison_s_w4b():
     out["maison-tele-sources-longues"] = avec_volet(fond, volet_tele_complet(
         LONG_NOM, sources=("Télévision numérique terrestre", LONG_NOM, "HDMI 1", "HDMI 2 avec un nom un peu long", "AV")))
     out["maison-tele-complete-eteinte"] = avec_volet(fond, volet_tele_complet("Télé du salon", allumee=False))
+    fond_clim = page_maison(brut, [carte_piece(
+        "Salon", resume="1 allumée", tele=ligne_tele("Télé du salon", "Éteinte", False)
+        + ligne_clim("Climatisation", "Allumée, réglée sur 21,5 °C", True) + ligne_clim(LONG_NOM, "Éteinte", False),
+        lampes=[ligne_lampe("Lampe sur prise", "blanc", "Allumée", True)])])
+    out["maison-clim"] = fond_clim
+    out["maison-clim-volet"] = avec_volet(fond_clim, volet_clim("Climatisation"))
+    out["maison-clim-volet-nom-long"] = avec_volet(fond_clim, volet_clim(LONG_NOM))
+    out["maison-clim-volet-eteinte"] = avec_volet(fond_clim, volet_clim("Climatisation", allumee=False))
     out["maison-air-courbe"] = avec_volet(fond, volet_air(
         "Salon", graphique_air(), series=("CO2", "PM2,5", "Température", "Humidité")))
     out["maison-air-une-serie"] = avec_volet(fond, volet_air(

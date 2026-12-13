@@ -136,6 +136,7 @@
     else if (nom === "suivant") { chemin("M6 5v14l9-7zM18 5v14"); }
     else if (nom === "precedent") { chemin("M18 5v14l-9-7zM6 5v14"); }
     else if (nom === "muet") { chemin("M4 9v6h4l5 4V5L8 9z"); chemin("M17 9l4 6M21 9l-4 6"); }
+    else if (nom === "clim") { chemin("M12 3v18M4.2 7.5l15.6 9M19.8 7.5l-15.6 9"); chemin("M9.5 4.5 12 7l2.5-2.5M9.5 19.5 12 17l2.5 2.5"); }
     else if (nom === "tele") {
       var r = document.createElementNS(NS, "rect");
       r.setAttribute("x", "3"); r.setAttribute("y", "5"); r.setAttribute("width", "18"); r.setAttribute("height", "12");
@@ -195,6 +196,13 @@
     return v.volume !== null && v.volume !== undefined ? "Allumée, volume " + v.volume + " %" : "Allumée";
   }
 
+  function degres(v) { return String(Math.round(v * 10) / 10).replace(".", ",") + " °C"; }
+
+  function texteClim(v) {
+    if (!v.allumee) { return "Éteinte"; }
+    return typeof v.consigne === "number" ? "Allumée, réglée sur " + degres(v.consigne) : "Allumée";
+  }
+
   // ------------------------------------------------------------------ états, brouillons
   function chercher(entite) {
     if (!etats) { return null; }
@@ -204,6 +212,7 @@
         if (p.lumieres[j].entite === entite) { return { type: "lampe", objet: p.lumieres[j], piece: p }; }
       }
       if (p.tele && p.tele.entite === entite) { return { type: "tele", objet: p.tele, piece: p }; }
+      if (p.clim && p.clim.entite === entite) { return { type: "clim", objet: p.clim, piece: p }; }
     }
     return null;
   }
@@ -219,6 +228,9 @@
       if (b.intensite !== null && b.intensite !== undefined) { v.intensite = b.intensite; }
       if (b.mode) { v.mode = b.mode; v.kelvin = b.kelvin; v.teinte = b.teinte; }
       v.texte = texteLampe(v);
+    } else if (type === "clim") {
+      if (b.consigne !== null && b.consigne !== undefined) { v.consigne = b.consigne; }
+      v.texte = texteClim(v);
     } else {
       if (b.volume !== null && b.volume !== undefined) { v.volume = b.volume; }
       if (b.source !== null && b.source !== undefined) { v.source = b.source; }
@@ -233,7 +245,7 @@
     var b = brouillons[o.entite];
     if (!b) {
       b = { allumee: o.allumee, intensite: o.intensite, kelvin: o.kelvin, teinte: o.teinte, mode: o.mode,
-            volume: o.volume, source: o.source, muet: o.muet, pendants: 0 };
+            volume: o.volume, source: o.source, muet: o.muet, consigne: o.consigne, pendants: 0 };
       brouillons[o.entite] = b;
     }
     return b;
@@ -245,7 +257,7 @@
 
   function aEnAttente() {
     return !!etats && etats.pieces.some(function (p) {
-      return p.lumieres.some(function (l) { return l.reglage === "en_attente"; });
+      return p.lumieres.concat(p.clim || []).some(function (l) { return l.reglage === "en_attente"; });
     });
   }
 
@@ -264,6 +276,7 @@
     if (action === "eteindre") { return "Éteindre"; }
     if (action === "intensite") { return "Intensité " + valeur + " %"; }
     if (action === "volume") { return "Volume " + valeur + " %"; }
+    if (action === "consigne") { return degres(valeur); }
     if (action === "source") { return "Source " + valeur; }
     if (action === "lecture") { return "Lecture ou pause"; }
     if (action === "suivant") { return "Piste suivante"; }
@@ -295,6 +308,7 @@
     else if (action === "eteindre") { b.allumee = false; }
     else if (action === "intensite") { b.allumee = true; b.intensite = valeur; }
     else if (action === "volume") { b.allumee = true; b.volume = valeur; }
+    else if (action === "consigne") { b.consigne = valeur; }
     else if (action === "source") { b.source = valeur; }
     else if (action === "muet") { b.muet = valeur; }
     else if (action === "blanc") { b.allumee = true; b.mode = "blanc"; b.kelvin = valeur; b.teinte = null; }
@@ -513,20 +527,23 @@
     return r;
   }
 
-  function ligneTele(tv) {
+  // La télé ou la climatisation d'une pièce : une puce, un texte, un interrupteur et le volet.
+  function ligneAppareil(tv, type) {
     var r = el("div", "rangee");
     var puce = el("span", "puce puce--assistant");
-    puce.appendChild(icone("tele"));
+    puce.appendChild(icone(type));
     r.appendChild(puce);
     var t = el("div", "texte");
     t.appendChild(el("b", null, tv.nom));
     var s = el("span");
     if (tv.statut !== "ok") { s.appendChild(icone("alerte")); s.appendChild(document.createTextNode("Injoignable")); }
+    else if (tv.reglage === "non_applique") { s.appendChild(icone("alerte")); s.appendChild(document.createTextNode("Réglage non appliqué")); }
+    else if (tv.reglage === "en_attente") { s.appendChild(document.createTextNode("En attente de la réponse")); }
     else { s.appendChild(document.createTextNode(tv.texte)); }
     t.appendChild(s);
     r.appendChild(t);
     r.appendChild(commutateur(tv, "commut:" + tv.entite));
-    if (tv.statut === "ok") { r.appendChild(chevron(tv, "tele")); }
+    if (tv.statut === "ok" && (type === "tele" || tv.reglable)) { r.appendChild(chevron(tv, type)); }
     return r;
   }
 
@@ -622,9 +639,10 @@
         s.appendChild(ba);
       }
     }
-    if (p.tele) { s.appendChild(ligneTele(fusion(p.tele, "tele"))); }
+    if (p.tele) { s.appendChild(ligneAppareil(fusion(p.tele, "tele"), "tele")); }
+    if (p.clim) { s.appendChild(ligneAppareil(fusion(p.clim, "clim"), "clim")); }
     lampes.forEach(function (l) { s.appendChild(ligneLampe(l)); });
-    if (!lampes.length && !p.tele && !p.mesures) {
+    if (!lampes.length && !p.tele && !p.clim && !p.mesures) {
       var rien = el("div", "piece-protegee");
       var tr = el("div", "texte");
       tr.appendChild(el("span", null, "Rien à régler ici depuis ce navigateur."));
@@ -648,7 +666,8 @@
   function afficherListe() {
     if (!etats) { return; }
     var pieces = etats.pieces.map(function (p) {
-      return { p: p, l: p.lumieres.map(function (l) { return fusion(l, "lampe"); }), t: p.tele ? fusion(p.tele, "tele") : null };
+      return { p: p, l: p.lumieres.map(function (l) { return fusion(l, "lampe"); }), t: p.tele ? fusion(p.tele, "tele") : null,
+               c: p.clim ? fusion(p.clim, "clim") : null };
     });
     var signature = JSON.stringify([pieces, etats.alertes, etats.configure, etats.lu_a, etats.mesures_visibles,
       volet ? volet.entite : null]);
@@ -791,7 +810,8 @@
   }
 
   // ------------------------------------------------------------------ volet de réglage
-  // Trois sortes de volet : la lampe (intensité, blancs, couleurs), la télé (volume, lecture, sources) et l'air d'une pièce
+  // Quatre sortes de volet : la lampe (intensité, blancs, couleurs), la télé (volume, lecture, sources), la climatisation
+  // (température demandée) et l'air d'une pièce
   // (graphique en fonction du temps). L'« entité » d'un volet d'air est « air: » suivi de l'identifiant de la pièce.
   function pieceDe(id) {
     if (!etats) { return null; }
@@ -831,7 +851,7 @@
     var tete = el("div", "volet-tete");
     var marque;
     if (type === "lampe") { marque = sphere(o); }
-    else { marque = el("span", "puce puce--assistant"); marque.appendChild(icone(type === "air" ? "air" : "tele")); }
+    else { marque = el("span", "puce puce--assistant"); marque.appendChild(icone(type)); }
     tete.appendChild(marque);
     var texte = el("div", "texte");
     var titre = el("h2", null, o.nom);
@@ -857,6 +877,7 @@
               tele: null, air: null };
     if (type === "lampe") { construireLampe(o); }
     else if (type === "air") { construireAir(entite.slice(4)); }
+    else if (type === "clim") { construireClim(o); }
     else { construireTele(); }
 
     $("volet-maison").appendChild(voile);
@@ -1108,6 +1129,29 @@
     volet.tele = { cmd: cmd, boutons: boutons, blocSource: blocSource, grille: grille, signature: null };
   }
 
+  function construireClim(o) {
+    var entite = o.entite;
+    var gl = creerGlisseur({
+      etiquette: "Température demandée", min: o.mini, max: o.maxi, pas: o.pas, rempli: true,
+      texte: function (v) { return v === null ? "Inconnue" : degres(v); },
+      valeur: null,
+      bornes: [degres(o.mini), degres(o.maxi)],
+      onChange: function (v) { demander(entite, "consigne", v); }
+    });
+    volet.glisseurs.consigne = gl;
+    volet.corps.appendChild(gl.racine);
+    volet.eteinte = el("p", "secondaire", "Allumez la climatisation pour régler la température.");
+    volet.corps.appendChild(volet.eteinte);
+  }
+
+  function majClim(v, actif) {
+    var g = volet.glisseurs.consigne;
+    g.desactiver(!actif || !v.allumee);
+    g.racine.hidden = !v.allumee;
+    volet.eteinte.hidden = !!v.allumee;
+    g.maj(typeof v.consigne === "number" ? v.consigne : null);
+  }
+
   // Les tuiles de source sont reconstruites seulement quand la liste proposée par la télé change.
   function majSources(v, peut) {
     var tele = volet.tele;
@@ -1186,7 +1230,7 @@
     }
     if (v.statut !== "ok") {
       noeuds.push(alerteIcone("alerte--danger", v.nom + " ne répond pas. Les réglages reprendront quand "
-        + (type === "lampe" ? "la lampe" : "la télé") + " sera de nouveau joignable.", "alert", false));
+        + ({ lampe: "la lampe", clim: "la climatisation" }[type] || "la télé") + " sera de nouveau joignable.", "alert", false));
     } else if (v.reglage === "en_attente") {
       var a = el("div", "alerte alerte--info");
       a.setAttribute("role", "status");
@@ -1198,7 +1242,7 @@
     } else if (v.reglage === "non_applique") {
       var d2 = derniere[v.entite];
       var al = alerteIcone("alerte--danger", v.nom + " n'a pas appliqué le réglage. " + (d2 ? "Demandé : " + d2.libelle + ". " : "")
-        + "La lampe affiche : " + v.texte + ".", "alert", false);
+        + (type === "clim" ? "Elle affiche : " : "La lampe affiche : ") + v.texte + ".", "alert", false);
       if (d2) {
         var re = el("button", "bouton", "Réessayer");
         re.type = "button";
@@ -1236,6 +1280,8 @@
           else if (n === "teinte") { g.maj(v.mode === "couleur" && v.teinte !== null && v.teinte !== undefined ? v.teinte : null); }
         });
       }
+    } else if (t.type === "clim") {
+      majClim(v, actif);
     } else {
       majTele(v, actif);
     }

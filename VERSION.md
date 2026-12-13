@@ -4,6 +4,16 @@ Journal du serveur (`poc/`) et de l'appli Home Assistant (`ha-app/`). L'appli An
 `android/VERSION.md`. La version s'affiche au démarrage du serveur et dans les capacités annoncées aux
 satellites.
 
+## 0.66.0 (2026-12-13), climatisation et lampes sur prise dans le client web
+
+Écran Maison du client web 0.12.0, pièce par pièce.
+- `clim` : une climatisation (`climate.*`), marche, arrêt et température demandée dans les bornes de l'appareil. Droit `clim`
+  par rôle, refusé à l'invité par défaut. La température se règle seulement quand elle est allumée.
+- `prises` : les lampes branchées sur une prise (`switch.*`), marche et arrêt seulement. `lumieres` les refuse toujours, une prise
+  pouvant alimenter autre chose.
+- Mêmes contrôles que le reste de l'écran (liste du rôle, services fermés, sécurité en dur, suivi « non appliqué »).
+- Tests : `test_serveur_web_maison.py`, `test_pages_web_mise_en_page.py`.
+
 ## 0.65.0 (2026-12-13), client web en conteneur et dictionnaire réparé
 
 Le client web s'ouvre aussi à côté d'un Home Assistant en conteneur : `PORT_WEB` dans `.env` (coupé par défaut), publié sur la

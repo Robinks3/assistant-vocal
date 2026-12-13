@@ -160,7 +160,7 @@ def test_une_piece_protegee_n_est_qu_une_ligne_et_home_assistant_n_est_pas_inter
     rep = courir(f.maison().etats_pour("administrateur"))
     chambre = rep["pieces"][2]
     assert chambre == {"id": "chambre", "nom": "Chambre", "protegee": True, "lumieres": [], "tele": None,
-                       "mesures": None}
+                       "clim": None, "mesures": None}
     assert all("light.chambre_sacha_plafond" not in lues for lues in f.lectures)
     assert "chambre_lit" not in repr(rep)
 
@@ -186,7 +186,7 @@ def test_les_entites_mal_formees_de_la_configuration_sont_ignorees(monkeypatch):
     ]
     monkeypatch.setattr(maison, "CLIENT_WEB", {"maison": section})
     assert MW.pieces_configurees() == [
-        {"id": "salon", "nom": "Salon", "lumieres": ["light.z"], "tele": None, "protegee": False}]
+        {"id": "salon", "nom": "Salon", "lumieres": ["light.z"], "prises": [], "tele": None, "clim": None, "protegee": False}]
 
 
 def test_le_mode_essai_du_serveur_est_annonce():
@@ -546,6 +546,8 @@ def test_les_services_permis_de_l_ecran_sont_plus_etroits_que_la_liste_blanche_d
     assert MW.SERVICES_WEB["media_player"] == frozenset({
         "turn_on", "turn_off", "volume_set", "select_source", "media_play_pause", "media_next_track",
         "media_previous_track", "volume_mute"})
+    assert MW.SERVICES_WEB["switch"] == frozenset({"turn_on", "turn_off"})
+    assert MW.SERVICES_WEB["climate"] == frozenset({"turn_on", "turn_off", "set_temperature"})
     for exclu in ("media_stop", "play_media", "media_seek", "toggle"):
         assert exclu not in MW.SERVICES_WEB["media_player"]
     for domaine, services in MW.SERVICES_WEB.items():
@@ -785,7 +787,7 @@ def test_pages_maison_exigent_une_session_et_s_ouvrent_a_tous_les_roles(service)
 
 
 def test_la_version_du_client_web_est_0_8_0():
-    assert W.VERSION_CLIENT == "0.11.0"
+    assert W.VERSION_CLIENT == "0.12.0"
 
 
 def test_la_page_maison_n_a_ni_script_ni_style_en_ligne():
@@ -802,9 +804,9 @@ def test_la_page_maison_n_a_ni_script_ni_style_en_ligne():
 def test_le_client_n_envoie_que_des_reglages_nommes_avec_essai_faux_et_limite_sa_cadence():
     js = (RACINE / "web" / "maison.js").read_text(encoding="utf-8")
     assert '"regler"' in js and '"etats"' in js and "essai: false" in js
-    for action in sorted(MW.ACTIONS["light"] | MW.ACTIONS["media_player"]):
+    for action in sorted(frozenset().union(*MW.ACTIONS.values())):
         assert f'"{action}"' in js, action
-    for interdit in ("area_id", "device_id", "turn_on", "turn_off", "volume_set", "entity_id", '"all"'):
+    for interdit in ("area_id", "device_id", "turn_on", "turn_off", "volume_set", "set_temperature", "entity_id", '"all"'):
         assert interdit not in js, interdit
     assert "INTERVALLE_REGLAGE_MS" in js
 
@@ -819,7 +821,7 @@ def test_le_client_reprend_les_blancs_et_les_couleurs_du_serveur():
 
 def test_le_module_maison_web_ne_connait_ni_piece_ni_entite_ni_prenom_en_dur():
     source = (RACINE / "maison_web.py").read_text(encoding="utf-8")
-    assert not re.search(r"\b(light|media_player|sensor)\.[a-z0-9_]+", re.sub(r'"""[\s\S]*?"""', "", source)
+    assert not re.search(r"\b(light|switch|climate|media_player|sensor)\.[a-z0-9_]+", re.sub(r'"""[\s\S]*?"""', "", source)
                          .replace("light.[", "").replace("media_player.[", "")), "aucune entité en dur"
     assert not re.search(r"https?://|api/states|/api/services", source)
 
@@ -1153,3 +1155,106 @@ def test_l_historique_de_l_air_par_websocket_dit_indisponible_sans_maison(servic
     async def corps(ws):
         return await echange(ws, {"type": "air_historique", "piece": "salon"})
     assert scenario_ws(service, jeton, corps)["cause"] == "indisponible"
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Climatisation et lampes sur prise (0.66.0)
+# ---------------------------------------------------------------------------------------------------------------
+
+CLIM, PRISE = "climate.salon_clim", "switch.salon_lampe_prise"
+
+
+@pytest.fixture
+def avec_clim(monkeypatch):
+    """Le salon avec une climatisation et une lampe sur prise. Rend une fonction : état et attributs de la clim."""
+    section = copy.deepcopy(SECTION)
+    section["pieces"][0].update(clim=CLIM, prises=[PRISE])
+    for role in ("administrateur", "habitant"):
+        section["roles"][role]["clim"] = True
+    monkeypatch.setattr(maison, "CLIENT_WEB", {"maison": section})
+
+    def faire(etat="cool", **attrs):
+        f = Faux()
+        f.etats[CLIM] = {"state": etat, "attributes": {"temperature": 24.0, "min_temp": 16, "max_temp": 30,
+                                                       "current_temperature": 13.5, "supported_features": 385, **attrs}}
+        f.etats[PRISE] = {"state": "off", "attributes": {}}
+        return f
+    return faire
+
+
+def test_la_clim_et_la_prise_sont_dans_leur_piece(avec_clim):
+    f = avec_clim()
+    salon = courir(f.maison().etats_pour("habitant"))["pieces"][0]
+    assert salon["clim"]["texte"] == "Allumée, réglée sur 24 °C" and salon["clim"]["consigne"] == 24
+    assert (salon["clim"]["mini"], salon["clim"]["maxi"], salon["clim"]["reglable"]) == (16, 30, True)
+    assert "13" not in repr(salon["clim"]), "la température lue par le thermostat peut être périmée"
+    prise = salon["lumieres"][-1]
+    assert (prise["entite"], prise["texte"], prise["reglable"]) == (PRISE, "Éteinte", False)
+
+
+def test_la_clim_et_la_prise_suivent_le_droit_du_role(avec_clim, monkeypatch):
+    f = avec_clim()
+    m = f.maison()
+    assert courir(m.etats_pour("invite"))["pieces"][0]["clim"] is None
+    assert refus(m, "invite", reel(CLIM, "allumer")) == "entite"
+    del maison.CLIENT_WEB["maison"]["roles"]["habitant"]["clim"]
+    assert refus(m, "habitant", reel(CLIM, "allumer")) == "entite"
+    maison.CLIENT_WEB["maison"]["pieces"][0]["protegee"] = True
+    vue = courir(f.maison().etats_pour("administrateur"))["pieces"][0]
+    assert vue["clim"] is None and vue["lumieres"] == []
+    for entite in (CLIM, PRISE):
+        assert refus(m, "administrateur", reel(entite, "eteindre")) == "protegee"
+    assert f.appels == []
+
+
+def test_les_services_de_la_clim_et_de_la_prise(avec_clim):
+    f = avec_clim()
+    m = f.maison()
+    for entite, action, valeur in ((CLIM, "consigne", 21.5), (CLIM, "eteindre", None), (CLIM, "allumer", None),
+                                   (PRISE, "allumer", None), (PRISE, "eteindre", None)):
+        assert regle(m, "habitant", reel(entite, action, valeur))["statut"] == "envoye"
+    assert [a[:3] for a in f.appels] == [
+        ("climate", "set_temperature", {"temperature": 21.5, "entity_id": CLIM}),
+        ("climate", "turn_off", {"entity_id": CLIM}), ("climate", "turn_on", {"entity_id": CLIM}),
+        ("switch", "turn_on", {"entity_id": PRISE}), ("switch", "turn_off", {"entity_id": PRISE})]
+
+
+@pytest.mark.parametrize("valeur", [15.9, 30.5, "22", True, None, [22], float("nan"), float("inf")])
+def test_une_consigne_hors_borne_ou_mal_typee_est_refusee(avec_clim, valeur):
+    f = avec_clim()
+    msg = {**reel(CLIM, "consigne"), "valeur": valeur}
+    assert refus(f.maison(), "habitant", msg) == "valeur" and f.appels == []
+
+
+def test_des_bornes_absurdes_sont_remplacees(avec_clim):
+    for bornes in ({"min_temp": 0, "max_temp": 90}, {"min_temp": 30, "max_temp": 16}, {"min_temp": None}):
+        assert refus(avec_clim(**bornes).maison(), "habitant", reel(CLIM, "consigne", 31)) == "valeur"
+
+
+def test_la_consigne_exige_une_clim_allumee_et_reglable(avec_clim):
+    assert refus(avec_clim("off").maison(), "habitant", reel(CLIM, "consigne", 22)) == "action"
+    assert refus(avec_clim(supported_features=384).maison(), "habitant", reel(CLIM, "consigne", 22)) == "action"
+    assert refus(avec_clim("unavailable").maison(), "habitant", reel(CLIM, "allumer")) == "injoignable"
+    f = avec_clim()
+    assert refus(f.maison(), "habitant", reel(PRISE, "intensite", 50)) == "action"
+    f.etats[PRISE]["state"] = "unavailable"
+    assert refus(f.maison(), "habitant", reel(PRISE, "allumer")) == "injoignable"
+
+
+def test_le_suivi_signale_une_clim_qui_ne_suit_pas(avec_clim):
+    f = avec_clim()
+    m = f.maison()
+
+    def suivi():
+        f.t += 2
+        return courir(m.etats_pour("habitant"))["pieces"][0]["clim"]["reglage"]
+    regle(m, "habitant", reel(CLIM, "consigne", 20))
+    assert suivi() == "en_attente"
+    f.t += 5
+    assert suivi() == "non_applique"
+    f.etats[CLIM]["attributes"]["temperature"] = 20.0
+    assert suivi() is None
+    regle(m, "habitant", reel(CLIM, "eteindre"))
+    assert suivi() == "en_attente"
+    f.etats[CLIM]["state"] = "off"
+    assert suivi() is None

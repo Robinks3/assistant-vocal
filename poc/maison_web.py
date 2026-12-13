@@ -13,6 +13,8 @@ relevé des mesures, appel d'un service, historique de l'air), ce qui le rend te
   par client_web.maison.reglage_attente_s ;
 - le volet de la télévision (S-W4b) : sources prises dans la liste que Home Assistant renvoie pour cette entité,
   lecture, pause, piste suivante et précédente, coupure du son, volume ;
+- la climatisation d'une pièce et les lampes branchées sur une prise (0.66.0) : marche, arrêt, et pour la climatisation
+  la température demandée, dans les bornes que Home Assistant annonce ;
 - le message « air_historique » (S-W4b), réservé aux rôles qui ont les mesures : une pièce visible et non protégée, une
   durée de 1 à 168 heures, au plus 288 points par courbe. Les entités demandées à Home Assistant sont déduites
   de la pièce par historique_air.py, jamais lues dans le message.
@@ -46,9 +48,13 @@ CAUSES = frozenset({"droit", "format", "entite", "action", "valeur", "protegee",
 # Pour la télévision (S-W4b) : source, lecture et pause, piste suivante et précédente, coupure du son. Ni arrêt, ni
 # avance rapide, ni lancement de média, ni saisie de texte (note lampes-tele.md, section 4).
 SERVICES_WEB = {"light": frozenset({"turn_on", "turn_off"}),
+                "switch": frozenset({"turn_on", "turn_off"}),
+                "climate": frozenset({"turn_on", "turn_off", "set_temperature"}),
                 "media_player": frozenset({"turn_on", "turn_off", "volume_set", "select_source", "media_play_pause",
                                            "media_next_track", "media_previous_track", "volume_mute"})}
 ACTIONS = {"light": frozenset({"allumer", "eteindre", "intensite", "blanc", "couleur"}),
+           "switch": frozenset({"allumer", "eteindre"}),
+           "climate": frozenset({"allumer", "eteindre", "consigne"}),
            "media_player": frozenset({"allumer", "eteindre", "volume", "source", "lecture", "suivant", "precedent",
                                       "muet"})}
 CLES_MESSAGE = frozenset({"type", "entite", "action", "valeur", "essai"})
@@ -74,6 +80,11 @@ TOLERANCE_KELVIN = 100
 TOLERANCE_TEINTE = 8           # degrés de teinte, comptés par le plus court chemin (359 est proche de 0)
 TOLERANCE_INTENSITE = 6        # points de pourcentage, la luminosité de Home Assistant va de 0 à 255
 
+CONSIGNE_DEFAUT = (16, 30)     # bornes d'une climatisation qui ne dit pas les siennes, en degrés
+CONSIGNE_ABSOLUE = (5, 35)     # au-delà, ce n'est plus une température de logement
+PAS_CONSIGNE = 0.5
+CONSIGNE_REGLABLE = 1          # ClimateEntityFeature.TARGET_TEMPERATURE
+
 ATTENTE_DEFAUT_S = 5
 ATTENTE_MAX_S = 60
 OUBLI_REGLAGE_S = 300          # un réglage non appliqué n'est plus signalé au bout de ce délai
@@ -82,6 +93,8 @@ CACHE_MESURES_S = 60.0
 
 ID_PIECE = re.compile(r"[a-z0-9_]{1,40}")
 ID_LUMIERE = re.compile(r"light\.[a-z0-9_]{1,80}")
+ID_PRISE = re.compile(r"switch\.[a-z0-9_]{1,80}")   # jamais dans lumieres : une prise peut alimenter autre chose
+ID_CLIM = re.compile(r"climate\.[a-z0-9_]{1,80}")
 ID_TELE = re.compile(r"media_player\.[a-z0-9_]{1,80}")
 MODES_COULEUR = frozenset({"hs", "xy", "rgb", "rgbw", "rgbww"})
 INJOIGNABLE = frozenset({"unavailable", "unknown", ""})
@@ -109,7 +122,7 @@ def attente_s():
 
 
 def pieces_configurees(section=None):
-    """Pièces de client_web.maison.pieces, dans l'ordre de la configuration : [{id, nom, lumieres, tele, protegee}].
+    """Pièces de client_web.maison.pieces, dans l'ordre de la configuration : [{id, nom, lumieres, prises, tele, clim, protegee}].
     Une entrée mal formée, un identifiant en double ou une entité d'un autre domaine est ignoré, jamais corrigé."""
     section = _section() if section is None else section
     brutes = section.get("pieces")
@@ -124,10 +137,13 @@ def pieces_configurees(section=None):
             continue
         lumieres = [e for e in (p.get("lumieres") if isinstance(p.get("lumieres"), list) else [])
                     if isinstance(e, str) and ID_LUMIERE.fullmatch(e)]
+        prises = [e for e in (p.get("prises") if isinstance(p.get("prises"), list) else [])
+                  if isinstance(e, str) and ID_PRISE.fullmatch(e)]
         tele = p.get("tele") if isinstance(p.get("tele"), str) and ID_TELE.fullmatch(p.get("tele")) else None
+        clim = p.get("clim") if isinstance(p.get("clim"), str) and ID_CLIM.fullmatch(p.get("clim")) else None
         vus.add(ident)
         sortie.append({"id": ident, "nom": nom.strip()[:60], "lumieres": list(dict.fromkeys(lumieres)),
-                       "tele": tele, "protegee": p.get("protegee") is True})
+                       "prises": list(dict.fromkeys(prises)), "tele": tele, "clim": clim, "protegee": p.get("protegee") is True})
     return sortie
 
 
@@ -143,16 +159,16 @@ def piece_protegee(piece, corresp=None):
 
 
 def droits(role, section=None):
-    """Ce que ce rôle voit : {pieces: ensemble d'identifiants ou None pour toutes, mesures, tele}. Sans section
+    """Ce que ce rôle voit : {pieces: ensemble d'identifiants ou None pour toutes, mesures, tele, clim}. Sans section
     roles, un propriétaire et un habitant voient tout, l'invité rien. Un rôle inconnu ne voit rien."""
     section = _section() if section is None else section
     if role not in ROLES:
-        return {"pieces": set(), "mesures": False, "tele": False}
+        return {"pieces": set(), "mesures": False, "tele": False, "clim": False}
     roles = section.get("roles")
     d = roles.get(role) if isinstance(roles, dict) else None
     if not isinstance(d, dict):
         large = role != "invite"
-        return {"pieces": None if large else set(), "mesures": large, "tele": large}
+        return {"pieces": None if large else set(), "mesures": large, "tele": large, "clim": large}
     p = d.get("pieces")
     if p == "toutes":
         pieces = None
@@ -160,7 +176,8 @@ def droits(role, section=None):
         pieces = {x for x in p if isinstance(x, str)}
     else:
         pieces = set()
-    return {"pieces": pieces, "mesures": d.get("mesures") is True, "tele": d.get("tele") is True}
+    return {"pieces": pieces, "mesures": d.get("mesures") is True, "tele": d.get("tele") is True,
+            "clim": d.get("clim") is True}
 
 
 def nom_court(entite):
@@ -305,6 +322,48 @@ def vue_tele(entite, etat):
             "peut": {c: _peut(attrs, c) for c in COMMANDES_TELE} if allumee else {}}
 
 
+def _bornes_consigne(attrs):
+    mini, maxi = _fini(attrs.get("min_temp")), _fini(attrs.get("max_temp"))
+    if mini is None or maxi is None or not CONSIGNE_ABSOLUE[0] <= mini < maxi <= CONSIGNE_ABSOLUE[1]:
+        return CONSIGNE_DEFAUT
+    return mini, maxi
+
+
+def degres(v):
+    return f"{v:.1f}".removesuffix(".0").replace(".", ",") + " °C"
+
+
+def vue_clim(entite, etat):
+    """Ce que le navigateur voit d'une climatisation. La température de la pièce n'y est pas : le thermostat garde la
+    dernière lue même quand son capteur s'est tu, alors que les mesures de la pièce disent qu'elle est absente."""
+    base = {"entite": entite, "nom": nom_court(entite)}
+    s = str((etat or {}).get("state") or "").lower() if isinstance(etat, dict) else ""
+    attrs = etat.get("attributes") if isinstance(etat, dict) and isinstance(etat.get("attributes"), dict) else {}
+    mini, maxi = _bornes_consigne(attrs)
+    if s in INJOIGNABLE:
+        return {**base, "statut": "injoignable", "allumee": False, "texte": "Injoignable", "consigne": None,
+                "reglable": False, "mini": mini, "maxi": maxi, "pas": PAS_CONSIGNE}
+    allumee = s != "off"
+    consigne = _fini(attrs.get("temperature"))
+    texte = "Éteinte" if not allumee else (f"Allumée, réglée sur {degres(consigne)}" if consigne is not None else "Allumée")
+    f = attrs.get("supported_features")
+    return {**base, "statut": "ok", "allumee": allumee, "texte": texte, "consigne": consigne,
+            "reglable": True if isinstance(f, bool) or not isinstance(f, int) else bool(f & CONSIGNE_REGLABLE),
+            "mini": mini, "maxi": maxi, "pas": PAS_CONSIGNE}
+
+
+def conforme_clim(cible, etat):
+    """Vrai si la climatisation montre ce qui a été demandé. cible : {allumee} ou {consigne}."""
+    s = str(etat.get("state") or "").lower() if isinstance(etat, dict) else ""
+    if s in INJOIGNABLE:
+        return False
+    if "allumee" in cible:
+        return (s != "off") == cible["allumee"]
+    attrs = etat.get("attributes") if isinstance(etat.get("attributes"), dict) else {}
+    t = _fini(attrs.get("temperature"))
+    return t is not None and abs(t - cible["consigne"]) < PAS_CONSIGNE
+
+
 def conforme(cible, etat):
     """Vrai si l'état de la lampe correspond à ce qui a été demandé. cible : {allumee, intensite?, kelvin?, teinte?}.
     Intensité à 6 points près, kelvins à 100 K près, teinte à 8 degrés près par le plus court chemin. Un blanc
@@ -368,7 +427,7 @@ class Maison:
         entites = []
         for p in pieces_configurees():
             if not piece_protegee(p, corresp):
-                entites += p["lumieres"] + ([p["tele"]] if p["tele"] else [])
+                entites += p["lumieres"] + p["prises"] + [e for e in (p["tele"], p["clim"]) if e]
         return list(dict.fromkeys(entites))
 
     async def _etats(self):
@@ -421,15 +480,17 @@ class Maison:
         for p in pieces:
             if p["protegee"]:  # une seule ligne : ni entité, ni mesure, ni nom d'appareil
                 sortie.append({"id": p["id"], "nom": p["nom"], "protegee": True, "lumieres": [], "tele": None,
-                               "mesures": None})
+                               "clim": None, "mesures": None})
                 continue
-            lampes = [self._lampe_avec_suivi(e, etats.get(e)) for e in p["lumieres"]]
+            lampes = [self._avec_suivi(vue_lampe(e, etats.get(e)), etats.get(e), conforme) for e in p["lumieres"] + p["prises"]]
             tele = vue_tele(p["tele"], etats.get(p["tele"])) if p["tele"] and d["tele"] else None
+            clim = self._avec_suivi(vue_clim(p["clim"], etats.get(p["clim"])), etats.get(p["clim"]), conforme_clim) \
+                if p["clim"] and d["clim"] else None
             m = self._mesures_de(p, lu) if d["mesures"] else None
             if m and m.get("alerte"):
                 alertes.append({"piece": p["id"], "texte": m["alerte"], "couleur": m.get("couleur")})
             sortie.append({"id": p["id"], "nom": p["nom"], "protegee": False, "lumieres": lampes, "tele": tele,
-                           "mesures": m})
+                           "clim": clim, "mesures": m})
         return {"type": "etats", "configure": bool(pieces_configurees()), "essai": bool(self.essai_serveur()),
                 "attente_s": attente_s(), "mesures_visibles": d["mesures"], "lu_a": (lu or {}).get("lu_a"),
                 "alertes": alertes, "pieces": sortie}
@@ -444,8 +505,9 @@ class Maison:
         return {k: m.get(k) for k in ("statut", "texte", "couleur", "temperature", "humidite", "co2", "pm25", "air",
                                       "alerte")}
 
-    def _lampe_avec_suivi(self, entite, etat):
-        v = vue_lampe(entite, etat)
+    def _avec_suivi(self, v, etat, conforme):
+        """La vue d'une lampe ou d'une climatisation, avec l'attente du dernier réglage. conforme(cible, état)."""
+        entite = v["entite"]
         a = self.attendus.get(entite)
         v["reglage"] = None
         if a is None:
@@ -469,7 +531,8 @@ class Maison:
             raise RefusMaison("entite")
         pieces, d = self._pieces_du_role(role)
         for p in pieces:
-            if entite in p["lumieres"] or (entite == p["tele"] and d["tele"]):
+            if entite in p["lumieres"] or entite in p["prises"] or (entite == p["tele"] and d["tele"]) \
+                    or (entite == p["clim"] and d["clim"]):
                 if p["protegee"]:
                     raise RefusMaison("protegee", entite)
                 return p, entite.split(".", 1)[0]
@@ -477,13 +540,13 @@ class Maison:
 
     def corps_service(self, domaine, action, valeur, etat):
         """(service, corps, cible) reconstruits par le serveur d'après une action nommée et une valeur bornée.
-        cible : ce que la lampe doit montrer ensuite (None pour une télévision)."""
+        cible : ce que l'appareil doit montrer ensuite (None pour une télévision)."""
         if action not in ACTIONS[domaine]:
             raise RefusMaison("action")
         if action in ("allumer", "eteindre"):
             if valeur is not None:
                 raise RefusMaison("valeur")
-            if domaine == "light":
+            if domaine != "media_player":
                 return ("turn_on" if action == "allumer" else "turn_off"), {}, {"allumee": action == "allumer"}
             return ("turn_on" if action == "allumer" else "turn_off"), {}, None
         if action == "volume":
@@ -492,6 +555,13 @@ class Maison:
                 raise RefusMaison("valeur")
             return "volume_set", {"volume_level": v / 100}, None
         attrs = etat.get("attributes") if isinstance(etat, dict) and isinstance(etat.get("attributes"), dict) else {}
+        if domaine == "climate":   # consigne (ACTIONS filtre le reste)
+            v = _fini(valeur)
+            mini, maxi = _bornes_consigne(attrs)
+            if v is None or not mini <= v <= maxi:
+                raise RefusMaison("valeur")
+            v = round(v, 1)
+            return "set_temperature", {"temperature": v}, {"consigne": v}
         if domaine == "media_player":   # source, lecture, suivant, precedent, muet (ACTIONS filtre le reste)
             service = COMMANDES_TELE[action][0]
             if not _peut(attrs, action):
@@ -550,10 +620,16 @@ class Maison:
         if not isinstance(action, str):
             raise RefusMaison("action", entite)
         etat = (await self._etats()).get(entite)
-        if domaine == "light" and action not in ("eteindre",):
+        if domaine in ("light", "switch") and action not in ("eteindre",):
             s = str((etat or {}).get("state") or "").lower() if isinstance(etat, dict) else ""
             if s not in ("on", "off"):
                 raise RefusMaison("injoignable", entite)
+        if domaine == "climate" and action != "eteindre":
+            v = vue_clim(entite, etat)
+            if v["statut"] != "ok":
+                raise RefusMaison("injoignable", entite)
+            if action == "consigne" and not (v["allumee"] and v["reglable"]):
+                raise RefusMaison("action", entite)   # sur certains appareils, régler la température les allumerait
         if domaine == "media_player" and action in COMMANDES_TELE:
             s = str((etat or {}).get("state") or "").lower() if isinstance(etat, dict) else ""
             if s in INJOIGNABLE:

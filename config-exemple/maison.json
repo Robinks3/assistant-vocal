@@ -103,7 +103,7 @@
     ]
   },
   "client_web": {
-    "_lisez_moi": "hote : nom de Tailscale Serve du client web (aussi le rpId de WebAuthn). session_jours : un navigateur associé qui reste ce nombre de jours sans se connecter perd sa session. invite_jours : durée de vie de l'accès d'un navigateur invité. quotas : demandes permises à un navigateur par fenêtre de fenetre_s secondes, séparément pour le texte et pour la voix et pour chaque rôle (0 : ce rôle ne peut pas demander par ce moyen, l'invité reste à des valeurs faibles). maison : écran Maison. reglage_attente_s : secondes avant de dire qu'un réglage n'a pas été appliqué par la lampe (5 par défaut, 60 au plus). pieces : liste ordonnée de {id, nom, lumieres, tele, protegee}, l'id (minuscules, chiffres, tiret bas) est la clé de correspondance_pieces pour les mesures d'air, lumieres et tele sont les seules entités que le navigateur peut voir ou régler, protegee à true réduit la pièce à une ligne sans entité ni mesure (la règle de l'occupant de securite.py la protège aussi quand elle est active). roles : pour chaque rôle, pieces (\"toutes\" ou liste d'identifiants), mesures (mesures d'air et de température) et tele (ligne de la télévision). Sans cette clé, administrateur et habitant voient tout et l'invité rien. meteo : écran Météo et mer. roles : pour chaque rôle, true s'il voit l'écran (sans cette clé, administrateur et habitant le voient, l'invité non). Les points, balises et textes viennent de la section mer et de la section vent.",
+    "_lisez_moi": "hote : nom de Tailscale Serve du client web (aussi le rpId de WebAuthn). session_jours : un navigateur associé qui reste ce nombre de jours sans se connecter perd sa session. invite_jours : durée de vie de l'accès d'un navigateur invité. quotas : demandes permises à un navigateur par fenêtre de fenetre_s secondes, séparément pour le texte et pour la voix et pour chaque rôle (0 : ce rôle ne peut pas demander par ce moyen, l'invité reste à des valeurs faibles). maison : écran Maison. reglage_attente_s : secondes avant de dire qu'un réglage n'a pas été appliqué par la lampe (5 par défaut, 60 au plus). pieces : liste ordonnée de {id, nom, lumieres, tele, protegee}, l'id (minuscules, chiffres, tiret bas) est la clé de correspondance_pieces pour les mesures d'air, lumieres et tele sont les seules entités que le navigateur peut voir ou régler, prises (switch) ajoute des lampes branchées sur une prise, marche et arrêt seulement, clim (climate) une climatisation, protegee à true réduit la pièce à une ligne sans entité ni mesure (la règle de l'occupant de securite.py la protège aussi quand elle est active). roles : pour chaque rôle, pieces (\"toutes\" ou liste d'identifiants), mesures (mesures d'air et de température) tele (ligne de la télévision) et clim (ligne de la climatisation). Sans cette clé, administrateur et habitant voient tout et l'invité rien. meteo : écran Météo et mer. roles : pour chaque rôle, true s'il voit l'écran (sans cette clé, administrateur et habitant le voient, l'invité non). Les points, balises et textes viennent de la section mer et de la section vent.",
     "hote": "assistant.exemple.ts.net",
     "session_jours": 30,
     "invite_jours": 7,
@@ -131,7 +131,11 @@
             "light.salon_lampe_tele",
             "light.cuisine_suspensions"
           ],
-          "tele": "media_player.tele_salon"
+          "tele": "media_player.tele_salon",
+          "prises": [
+            "switch.salon_lampe_prise"
+          ],
+          "clim": "climate.salon_clim"
         },
         {
           "id": "couloir",
@@ -162,19 +166,22 @@
         "administrateur": {
           "pieces": "toutes",
           "mesures": true,
-          "tele": true
+          "tele": true,
+          "clim": true
         },
         "habitant": {
           "pieces": "toutes",
           "mesures": true,
-          "tele": true
+          "tele": true,
+          "clim": true
         },
         "invite": {
           "pieces": [
             "sejour_cuisine"
           ],
           "mesures": false,
-          "tele": false
+          "tele": false,
+          "clim": false
         }
       }
     },
