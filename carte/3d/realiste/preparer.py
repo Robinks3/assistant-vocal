@@ -21,6 +21,9 @@ PLINTHE_H, PLINTHE_EP = 0.08, 0.012
 # Forme et matière déduites du nom d'un meuble quand meubles.json ne les donne pas (clés « forme » et « matiere »).
 # Mots génériques seulement : rien d'un logement réel ici.
 FORMES = [
+    ("etagere", "etagere", "bois_clair"),
+    ("baignoire", "baignoire", "ceramique"),
+    ("wc", "wc", "ceramique"),
     ("lits_superposes", "lits_superposes", "bois_clair"),
     ("canape", "canape", "tissu"),
     ("meridienne", "canape", "tissu"),
@@ -43,7 +46,10 @@ FORMES = [
     ("douche", "receveur", "ceramique"),
     ("pilier", "pave", "platre"),
 ]
-SOLS = {"sejour": "parquet", "circulation": "parquet", "chambre": "parquet", "salle_de_bain": "carrelage"}
+SOLS = {"sejour": "parquet", "circulation": "parquet", "chambre": "parquet", "salle_de_bain": "carrelage",
+        "exterieur": "carrelage"}
+# Réglages facultatifs d'un meuble, transmis tels quels : chaises ou tapis refusés (false), couleurs du tapis et du plan
+REGLAGES = ("chaises", "tapis", "couleur_tapis", "couleur_plan")
 
 
 def forme_de(meuble):
@@ -60,6 +66,8 @@ def plinthes(pieces, ouvertures):
     """Plinthes le long de l'intérieur de chaque pièce, coupées aux ouvertures."""
     boites = []
     for p in pieces:
+        if p["type"] == "exterieur":
+            continue
         poly = p["polygone"]
         sens = 1 if g3.aire_signee(poly) > 0 else -1
         for (x1, y1), (x2, y2) in zip(poly, poly[1:] + poly[:1]):
@@ -120,6 +128,7 @@ def main():
         "linteau": g3.LINTEAU, "emprise": pieces["repere"]["emprise"],
         "murs": b_murs, "linteaux": b_linteaux,
         "pieces": [{"id": p["id"], "type": p["type"], "sol": p.get("sol") or SOLS.get(p["type"], "parquet"),
+                    "teinte": p.get("teinte") or pieces.get("teinte_parquet"),
                     "polygone": p["polygone"], "triangles": g3.trianguler(p["polygone"])} for p in pieces["pieces"]],
         "ouvertures": ouvertures,
         "fenetres": fenetres,
@@ -132,7 +141,7 @@ def main():
     for m in meubles["meubles"]:
         forme, matiere = forme_de(m)
         scene["meubles"].append({"id": m["id"], "piece": m.get("piece"), "boite": m["boite"], "couleur": m["couleur"],
-                                 "forme": forme, "matiere": matiere})
+                                 "forme": forme, "matiere": matiere, **{k: m[k] for k in REGLAGES if k in m}})
     sortie = Path(args.sortie) if args.sortie else g3.maison.chemin("genere/realiste")
     sortie.mkdir(parents=True, exist_ok=True)
     with open(sortie / "scene.json", "w", encoding="utf-8", newline="") as f:

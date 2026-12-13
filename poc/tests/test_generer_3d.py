@@ -346,3 +346,41 @@ def test_machines_a_hublot_reconnues_par_leur_nom():
     assert preparer.forme_de({"id": "lave_linge"}) == ("hublot", "laque")
     assert preparer.forme_de({"id": "seche_linge"}) == ("hublot", "laque")
     assert preparer.forme_de({"id": "lavabo_1"})[0] == "lavabo"
+
+
+def _modules_carte():
+    for d in (RACINE / "carte" / "3d", RACINE / "carte" / "3d" / "realiste"):
+        if str(d) not in sys.path:
+            sys.path.insert(0, str(d))
+    import generer_3d
+    import preparer
+    return generer_3d, preparer
+
+
+INTERIEUR = {"id": "salon", "type": "sejour", "polygone": [[0, 0], [4, 0], [4, 3], [0, 3]]}
+TERRASSE = {"id": "terrasse", "type": "exterieur", "polygone": [[4, 0], [6, 0], [6, 3], [4, 3]],
+            "garde_corps": [{"segment": [[6, 0], [6, 3]], "hauteur": 1.1}, {"segment": [[4, 0], [6, 0]]}]}
+
+
+def test_une_terrasse_n_a_que_ses_garde_corps():
+    g3, preparer = _modules_carte()
+    sans, linteaux_sans = g3.murs([INTERIEUR], [], 2.5)
+    avec, linteaux = g3.murs([INTERIEUR, TERRASSE], [], 2.5)
+    assert linteaux == linteaux_sans and all(b in avec for b in sans)
+    ajoutes = [b for b in avec if b not in sans]
+    assert sorted(b[5] for b in ajoutes) == [1.0, 1.1]  # hauteur par défaut, puis hauteur donnée
+    assert all(b[4] == 0.0 for b in ajoutes)
+    assert preparer.plinthes([TERRASSE], []) == []
+
+
+def test_un_garde_corps_ne_depasse_pas_le_plafond():
+    g3, _ = _modules_carte()
+    haut = dict(TERRASSE, garde_corps=[{"segment": [[6, 0], [6, 3]], "hauteur": 9}])
+    assert [b[5] for b in g3.murs([haut], [], 2.5)[0]] == [2.5]
+
+
+def test_formes_ajoutees_avec_la_terrasse():
+    _, preparer = _modules_carte()
+    assert preparer.forme_de({"id": "etagere_salon"})[0] == "etagere"
+    assert preparer.forme_de({"id": "baignoire"})[0] == "baignoire"
+    assert preparer.forme_de({"id": "wc"})[0] == "wc"

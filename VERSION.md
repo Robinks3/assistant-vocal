@@ -4,6 +4,14 @@ Journal du serveur (`poc/`) et de l'appli Home Assistant (`ha-app/`). L'appli An
 `android/VERSION.md`. La version s'affiche au démarrage du serveur et dans les capacités annoncées aux
 satellites.
 
+## Dépôt (2026-12-13), terrasses et balcons dans la vue 3D, sans changement de version du serveur
+
+- Type de pièce `exterieur` dans `pieces.json` : pas de mur, de plinthe ni de plafond, seulement ses `garde_corps`.
+- Rendu réaliste : formes étagère, baignoire et WC, teinte du parquet par logement ou par pièce, réglages de meuble
+  `chaises`, `tapis`, `couleur_tapis` et `couleur_plan`. Un plan sans ces clés donne la même sortie qu'avant.
+- `cuire_blender.py` : un `--sortie` relatif était lu par Blender depuis la racine du disque, il est rendu absolu.
+- Tests : `test_generer_3d.py` (terrasse, garde-corps, formes).
+
 ## 0.63.1 (2026-12-13), commandes à question
 
 Correctif. Les phrases marquées `apres_question` dans `commandes.yaml` sont ignorées par le serveur : elles ne valent que

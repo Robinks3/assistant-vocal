@@ -23,6 +23,7 @@ COULEURS = {
     "circulation": "#ECECEC",
     "chambre": "#DCE8F5",
     "salle_de_bain": "#D5EFEA",
+    "exterieur": "#E4E6E0",
 }
 TRAIT = "#2B2B2B"
 TEXTE = "#1E1E1E"

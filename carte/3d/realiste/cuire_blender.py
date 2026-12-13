@@ -53,7 +53,7 @@ ap.add_argument("--debruit", type=int, default=1, help="1 : cartes de lumière d
 ap.add_argument("--seulement", default="", help="cartes à cuire, séparées par des virgules (essais)")
 A = ap.parse_args(argv)
 S = json.loads(Path(A.scene).read_text(encoding="utf-8"))
-SORTIE = Path(A.sortie)
+SORTIE = Path(A.sortie).resolve()  # Blender lit un chemin relatif depuis la racine du disque
 SORTIE.mkdir(parents=True, exist_ok=True)
 H = S["hauteur"]
 EP = S["epaisseur_murs"]
@@ -186,7 +186,7 @@ def matiere(genre, couleur="#CCCCCC"):
     coul = bsdf.inputs["Base Color"]
     bsdf.inputs["Roughness"].default_value = 0.8
     if A.grain == "page" and genre in GRAIN_PAGE:
-        coul.default_value = (*srgb_lin(UNI.get(genre, couleur)), 1)
+        coul.default_value = (*srgb_lin(UNI.get(genre, couleur) if couleur == "#CCCCCC" else couleur), 1)
         bsdf.inputs["Roughness"].default_value = RUGOSITE.get(GRAIN_PAGE[genre], 0.8)
         MATS[cle] = m
         return m
@@ -504,7 +504,7 @@ bmm.free()
 
 journal("sols et socle")
 for p in S["pieces"]:
-    mat = matiere("carrelage") if p["sol"] == "carrelage" else matiere("parquet")
+    mat = matiere("carrelage") if p["sol"] == "carrelage" else matiere("parquet", p.get("teinte") or "#CCCCCC")
     prisme(p["polygone"], p["triangles"], -0.012, 0.0, mat, objet=objet_index("piece:" + p["id"]))
 # socle : sous les pièces et sous les murs, sombre, qui donne une épaisseur à la maquette
 socle = objet_boites(S["murs"] + S["linteaux"], "socle", M_SOCLE, GENRE_SOCLE, z=(-0.16, -0.012))
@@ -534,11 +534,28 @@ for fc in bmx.faces:
 bmx.to_mesh(socle.data)
 bmx.free()
 # plafond : même emprise que le socle, au-dessus des murs, pour le rebond de la lumière (jamais exporté)
-plafond = socle.copy()
-plafond.data = socle.data.copy()
-plafond.name = "plafond"
-COLL.objects.link(plafond)
-plafond.location.z = H + 0.16 - 0.012 + 0.0005
+dehors = [p for p in S["pieces"] if p["type"] == "exterieur"]
+if dehors:
+    # terrasse à ciel ouvert : plafond au-dessus des seules pièces intérieures et des murs pleins
+    plafond = objet_boites([b for b in S["murs"] + S["linteaux"] if b[5] >= H - 0.01], "plafond", M_PLAFOND, 0,
+                           z=(H + 0.0005, H + 0.15))
+    bmc = bmesh.new()
+    bmc.from_mesh(plafond.data)
+    for p in S["pieces"]:
+        if p in dehors:
+            continue
+        for z in (H + 0.0005, H + 0.15):
+            v = [bmc.verts.new((x, y, z)) for x, y in p["polygone"]]
+            for a, b, c in p["triangles"]:
+                bmc.faces.new((v[a], v[b], v[c]))
+    bmc.to_mesh(plafond.data)
+    bmc.free()
+else:
+    plafond = socle.copy()
+    plafond.data = socle.data.copy()
+    plafond.name = "plafond"
+    COLL.objects.link(plafond)
+    plafond.location.z = H + 0.16 - 0.012 + 0.0005
 plafond.data.materials.clear()
 plafond.data.materials.append(M_PLAFOND)
 
@@ -745,7 +762,8 @@ def meuble(m):
     elif forme == "cuisine":
         boite(x0 + 0.05, y0 + 0.05, x1 - 0.05, y1 - 0.05, 0.0, 0.1, M_SOCLE, objet=o, biseau=0.002, trait=False)
         boite(x0 + 0.02, y0 + 0.02, x1 - 0.02, y1 - 0.02, 0.1, z1 - 0.04, mat, objet=o, biseau=0.003)
-        boite(x0, y0, x1, y1, z1 - 0.04, z1, M_PLAN, objet=o, biseau=0.004)
+        boite(x0, y0, x1, y1, z1 - 0.04, z1, matiere("bois_clair", m["couleur_plan"]) if m.get("couleur_plan") else M_PLAN,
+              objet=o, biseau=0.004)
         n = max(1, round(max(lx, ly) / 0.6))
         long_x = lx >= ly
         cotes = ("-y", "+y") if long_x else ("-x", "+x")
@@ -801,6 +819,37 @@ def meuble(m):
         cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
         boite(cx - lx * 0.3, cy - ly * 0.25, cx + lx * 0.3, cy + ly * 0.25, z1 - 0.004, z1 + 0.001,
               matiere("ceramique", "#C9CED2"), objet=o, biseau=0.0, trait=False)
+    elif forme == "etagere":   # étagère ouverte : montants, tablettes et quelques objets posés
+        for (a, b) in ((x0, y0), (x1 - 0.03, y0), (x0, y1 - 0.03), (x1 - 0.03, y1 - 0.03)):
+            boite(a, b, a + 0.03, b + 0.03, z0, z1, M_PIED if m["couleur"] < "#8" else mat, objet=o, biseau=0.003)
+        rng = random.Random(m["id"])
+        n = max(2, round(hz / 0.4))
+        for i in range(n + 1):
+            z = z0 + 0.06 + i * (hz - 0.09) / n
+            boite(x0, y0, x1, y1, z, z + 0.025, matiere("bois", "#A58A68") if m["couleur"] < "#8" else mat, objet=o,
+                  biseau=0.003, trait=False)
+            u, long_x = 0.06, lx >= ly
+            while i < n and u < max(lx, ly) - 0.2:
+                w, h = rng.uniform(0.08, 0.2), rng.uniform(0.1, 0.26)
+                c = matiere("mat", rng.choice(("#7C8A6A", "#B9A88C", "#5C5F66", "#C7653F", "#E2DED4")))
+                r = (x0 + u, y0 + 0.05, x0 + u + w, y1 - 0.05) if long_x else (x0 + 0.05, y0 + u, x1 - 0.05, y0 + u + w)
+                if rng.random() < 0.7:
+                    boite(*r, z + 0.025, z + 0.025 + h, c, objet=o, biseau=0.01, trait=False)
+                u += w + rng.uniform(0.03, 0.12)
+    elif forme == "baignoire":
+        r = 0.07
+        for q in ((x0, y0, x1, y0 + r), (x0, y1 - r, x1, y1), (x0, y0 + r, x0 + r, y1 - r), (x1 - r, y0 + r, x1, y1 - r)):
+            boite(*q, 0.0, z1, mat, objet=o, biseau=0.012, segments=3)
+        boite(x0 + r, y0 + r, x1 - r, y1 - r, 0.0, z1 - 0.36, matiere("ceramique", "#E3E6E8"), objet=o, biseau=0.01)
+    elif forme == "wc":        # réservoir contre le mur, cuvette devant
+        dx, dy = {"+x": (1, 0), "-x": (-1, 0), "+y": (0, 1), "-y": (0, -1)}[av]
+        e = 0.18
+        res = (x0 if dx >= 0 else x1 - e, y0 if dy >= 0 else y1 - e, x1 if dx <= 0 else x0 + e, y1 if dy <= 0 else y0 + e)
+        boite(*res, 0.0, z1, mat, objet=o, biseau=0.02, segments=3)
+        cuv = (x0 + (e if dx > 0 else 0), y0 + (e if dy > 0 else 0), x1 - (e if dx < 0 else 0), y1 - (e if dy < 0 else 0))
+        boite(*cuv, 0.0, 0.42, mat, objet=o, biseau=0.08, segments=4)
+        boite(cuv[0] + 0.06, cuv[1] + 0.06, cuv[2] - 0.06, cuv[3] - 0.06, 0.42, 0.435, matiere("ceramique", "#D5DADD"),
+              objet=o, biseau=0.004, trait=False)
     elif forme == "receveur":
         boite(x0, y0, x1, y1, 0.0, max(z1, 0.05), matiere("ceramique", m["couleur"]), objet=o, biseau=0.01, segments=3)
     else:
@@ -843,13 +892,16 @@ def libre(x0, y0, x1, y1, sauf=None, piece=None):
                                 for x, y in ((x0, y0), (x1, y0), (x0, y1), (x1, y1)))
 
 
-def tapis(x0, y0, x1, y1, piece, k):
+def tapis(x0, y0, x1, y1, piece, k, m=None):
+    if m and m.get("tapis") is False:
+        return
     p = piece_de(piece)
     if p:
         bx0, by0, bx1, by1 = bornes_piece(p)
         x0, y0, x1, y1 = max(x0, bx0 + 0.12), max(y0, by0 + 0.12), min(x1, bx1 - 0.12), min(y1, by1 - 0.12)
     if x1 - x0 > 0.6 and y1 - y0 > 0.6:
-        boite(x0, y0, x1, y1, 0.0, 0.012, M_TAPIS[k % len(M_TAPIS)], objet=objet_index("tapis"), biseau=0.004,
+        boite(x0, y0, x1, y1, 0.0, 0.012, matiere("tapis", m["couleur_tapis"]) if m and m.get("couleur_tapis") else M_TAPIS[k % len(M_TAPIS)],
+              objet=objet_index("tapis"), biseau=0.004,
               trait=False)
 
 
@@ -905,9 +957,9 @@ for m in S["meubles"]:
             r[0], r[2] = x1 - 0.3, x1 + 1.5
         else:
             r[0], r[2] = x0 - 1.5, x0 + 0.3
-        tapis(*r, m.get("piece"), k_tapis)
+        tapis(*r, m.get("piece"), k_tapis, m)
         k_tapis += 1
-    elif m["forme"] == "table":
+    elif m["forme"] == "table" and m.get("chaises") is not False:
         o = objet_index("chaises:" + m["id"])
         long_x = (x1 - x0) >= (y1 - y0)
         L = (x1 - x0) if long_x else (y1 - y0)
@@ -919,7 +971,7 @@ for m in S["meubles"]:
             pos = {"+x": (x1 + 0.12, cy), "-x": (x0 - 0.12, cy), "+y": (cx, y1 + 0.12), "-y": (cx, y0 - 0.12)}[av]
             chaise(*pos, av, o)
             continue
-        tapis(x0 - 0.6, y0 - 0.6, x1 + 0.6, y1 + 0.6, m.get("piece"), k_tapis)
+        tapis(x0 - 0.6, y0 - 0.6, x1 + 0.6, y1 + 0.6, m.get("piece"), k_tapis, m)
         k_tapis += 1
         for i in range(n):
             u = (x0 if long_x else y0) + (i + 0.5) * L / n
@@ -933,7 +985,7 @@ for m in S["meubles"]:
                     if libre(cx - 0.21, u - 0.21, cx + 0.21, u + 0.21, sauf=m, piece=m.get("piece")):
                         chaise(cx, u, "-x" if cote < 0 else "+x", o)
     elif m["forme"] == "lit":
-        tapis(x0 - 0.5, y0 - 0.5, x1 + 0.5, y1 + 0.5, m.get("piece"), k_tapis)
+        tapis(x0 - 0.5, y0 - 0.5, x1 + 0.5, y1 + 0.5, m.get("piece"), k_tapis, m)
         k_tapis += 1
 
 for i, f in enumerate(S["fenetres"]):

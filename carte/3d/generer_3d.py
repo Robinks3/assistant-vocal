@@ -41,7 +41,7 @@ FICHIERS_REALISTES = {"geometrie": ("geometrie.bin",), "albedo": ("albedo.jpg", 
 EP = 0.10  # épaisseur des murs, en m
 LINTEAU = 2.10  # haut des portes
 
-COUL_SOL = {"sejour": "#C9B79C", "circulation": "#B9B4AC", "chambre": "#A9B8C9", "salle_de_bain": "#A7C4BE"}
+COUL_SOL = {"sejour": "#C9B79C", "circulation": "#B9B4AC", "chambre": "#A9B8C9", "salle_de_bain": "#A7C4BE", "exterieur": "#B4B4AE"}
 COUL_MUR = "#EDEBE6"
 
 
@@ -86,6 +86,15 @@ def murs(pieces, ouvertures, hauteur):
     boites, linteaux, vus = [], [], set()
     for p in pieces:
         poly = p["polygone"]
+        if p["type"] == "exterieur":
+            # terrasse ou balcon : pas de mur sur son contour, la façade vient des pièces voisines. Seuls ses
+            # garde-corps s'élèvent, chacun à sa hauteur.
+            for g in p.get("garde_corps", []):
+                (x1, y1), (x2, y2) = g["segment"]
+                e = EP / 4
+                boites.append([round(v, 4) for v in (min(x1, x2) - e, min(y1, y2) - e, max(x1, x2) + e, max(y1, y2) + e)]
+                              + [0.0, min(hauteur, g.get("hauteur", 1.0))])
+            continue
         sens = 1 if aire_signee(poly) > 0 else -1
         for (x1, y1), (x2, y2) in zip(poly, poly[1:] + poly[:1]):
             horiz = abs(y1 - y2) < 1e-6

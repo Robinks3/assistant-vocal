@@ -33,7 +33,7 @@ Chaque élément de `pieces` contient :
 | `id` | Identifiant stable, sans accent (`sejour_cuisine`, `chambre_sacha`...). |
 | `nom` | Nom affiché. |
 | `nom_a_confirmer` | Facultatif. Présent et vrai quand le nom reste à confirmer (le plan ajoute alors « ? »). |
-| `type` | `sejour`, `circulation`, `chambre` ou `salle_de_bain`. |
+| `type` | `sejour`, `circulation`, `chambre`, `salle_de_bain` ou `exterieur` (terrasse ou balcon, avec ses `garde_corps`). |
 | `confiance` | `haute`, `moyenne`, `basse` ou `estimee` (pièce vue seulement depuis la porte, à dessiner en pointillés). |
 | `polygone` | Liste de points `[x, y]` en mètres, dans l'ordre du contour, sans répéter le premier point. |
 | `surface_m2` | Surface intérieure du polygone, arrondie à 0,1 m². |

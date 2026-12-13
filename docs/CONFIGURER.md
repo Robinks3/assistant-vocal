@@ -1054,7 +1054,9 @@ Une pièce :
 | `id` | Identifiant stable, sans accent (`chambre_sacha`). |
 | `nom` | Nom affiché. |
 | `nom_a_confirmer` | Facultatif : vrai ajoute "?" au nom sur le plan 2D. |
-| `type` | `sejour`, `circulation`, `chambre` ou `salle_de_bain` (couleur du sol). |
+| `type` | `sejour`, `circulation`, `chambre`, `salle_de_bain` ou `exterieur` (couleur du sol). `exterieur` : terrasse ou balcon, sans mur, plinthe ni plafond. La façade vient des pièces voisines. |
+| `garde_corps` | Facultatif, pour `exterieur` : `[{segment: [[x1, y1], [x2, y2]], hauteur}]`, hauteur en mètres (1 par défaut). Les segments suivent les axes du plan. |
+| `teinte` | Facultatif : couleur du parquet de la pièce, rendu réaliste seulement. `teinte_parquet`, à la racine du fichier, vaut pour toutes. |
 | `confiance` | `haute`, `moyenne`, `basse` ou `estimee` (contour en pointillés). |
 | `polygone` | Points `[x, y]` dans l'ordre du contour, sans répéter le premier. |
 | `surface_m2` | Recalculée par `generer_plan.py`. |
@@ -1066,7 +1068,7 @@ Une pièce :
 |---|---|
 | `version` | Version de la vue 3D, affichée dans la page. |
 | `hauteur_plafond` | Hauteur des murs, en mètres. |
-| `meubles` | `{id, nom, piece, boite: [x0, y0, x1, y1, z0, z1], couleur}`, un pavé droit par meuble. |
+| `meubles` | `{id, nom, piece, boite: [x0, y0, x1, y1, z0, z1], couleur}`, un pavé droit par meuble. Réglages facultatifs du rendu réaliste : `forme`, `matiere`, `chaises: false` (table), `tapis: false` (canapé, table, lit), `couleur_tapis`, `couleur_plan` (cuisine). |
 | `ouvertures` | `{id, segment, porte}` : trou dans le mur sur ce segment (à moins de 20 cm du mur). `porte` vrai ajoute un linteau à 2,10 m. |
 | `medias` | Télés et enceintes posées sur un meuble : `{entite, nom, type: "tele" ou "enceinte", meuble, alias, ondes}`. `alias` liste d'autres entités du même appareil. `ondes`, en degrés, limite les ondes d'une enceinte contre un mur à un demi-cercle tourné vers la pièce. |
 | `groupes_medias` | Entité de groupe vers ses enceintes. |
