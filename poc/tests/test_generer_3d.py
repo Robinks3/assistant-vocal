@@ -237,12 +237,14 @@ def test_r5_la_sortie_avec_cuisson_est_identique_d_une_execution_a_l_autre(copie
 
 
 def test_r6_la_page_a_ses_gardes_de_repli(copie):
-    """Le rendu réaliste ne s'installe ni dans le client web (CSP sans fichier voisin), ni avec ?realiste=0, ni sans
+    """Le rendu réaliste ne s'installe ni avec ?realiste=0, ni sans
     cibles de rendu flottantes, et un shader refusé par le GPU le défait : la page reste celle des pavés. Elle attend le
-    chargement (ou son abandon) avant d'annoncer qu'elle est prête, sans jamais appeler le réseau."""
+    chargement (ou son abandon) avant d'annoncer qu'elle est prête, sans jamais appeler le réseau. Dans le client web,
+    elle est prête tout de suite et demande ses morceaux à l'hôte (0.67.0)."""
     assert lancer(copie).returncode == 0
     html = sorties(copie)[1].read_text(encoding="utf-8")
-    assert '!R || INTEGRE || params.get("realiste") === "0"' in html
+    assert '!R || params.get("realiste") === "0"' in html
+    assert "if (INTEGRE) await reelDemander(R);" in html
     assert "EXT_color_buffer_float" in html and "ERREUR_SHADER.v" in html
     assert "catch (e)" in html and "rendu réaliste abandonné" in html
     assert "Promise.race([chargerReel()" in html

@@ -1790,6 +1790,27 @@
     majVue3d();
   });
 
+  // Rendu réaliste : la page 3D n'a droit à aucun chargement, elle demande ses morceaux (noms stricts) et la page Maison
+  // les télécharge avec sa session puis les lui passe. L'un après l'autre, une seule fois par vue, et sans message en cas
+  // d'échec : la vue simple reste en place.
+  var MORCEAU_3D = /^window\.__realiste&&window\.__realiste\("([a-z_]{1,40})",(\d{1,2}),"([A-Za-z0-9+\/=]+)","([0-9a-f]{8})"\);\s*$/;
+  function envoyerRealiste(v, cuisson, fichiers) {
+    if (v.realiste) { return; }
+    v.realiste = true;
+    function suivant(i) {
+      if (vue3d !== v || !v.iframe || i >= fichiers.length) { return; }
+      fetch("/vue3d/realiste/" + fichiers[i] + ".js?v=" + cuisson, { credentials: "same-origin" }).then(function (r) {
+        return r.ok ? r.text() : "";
+      }).then(function (t) {
+        var x = MORCEAU_3D.exec(t);
+        if (!x || x[1] + "." + x[2] !== fichiers[i] || x[4] !== cuisson || vue3d !== v) { return; }
+        poster3d({ type: "realiste", nom: x[1], rang: Number(x[2]), texte: x[3], cuisson: x[4] }, fichiers[i]);
+        suivant(i + 1);
+      }).catch(function () { /* la vue simple reste affichée */ });
+    }
+    suivant(0);
+  }
+
   // Messages de la vue 3D : fenêtre de l'iframe, origine opaque, objet simple, clés exactes, identifiants sûrs et connus.
   window.addEventListener("message", function (ev) {
     if (!vue3d || !vue3d.iframe || ev.source !== vue3d.iframe.contentWindow || ev.origin !== "null") { return; }
@@ -1797,6 +1818,13 @@
     if (!m || typeof m !== "object" || Object.prototype.toString.call(m) !== "[object Object]") { return; }
     if (m.type === "pret") {
       if (cles(m, ["type", "version"]) && typeof m.version === "string" && m.version.length <= 32) { surPret3d(); }
+      return;
+    }
+    if (m.type === "realiste" && vue3d.pret) {
+      if (cles(m, ["type", "cuisson", "fichiers"]) && /^[0-9a-f]{8}$/.test(m.cuisson) && Array.isArray(m.fichiers)
+          && m.fichiers.length <= 64 && m.fichiers.every(function (x) { return typeof x === "string" && /^[a-z_]{1,40}\.[0-9]{1,2}$/.test(x); })) {
+        envoyerRealiste(vue3d, m.cuisson, m.fichiers);
+      }
       return;
     }
     if (m.type !== "designation" || !vue3d.pret) { return; }

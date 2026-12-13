@@ -58,6 +58,10 @@ mkdir -p "$ETAPE/app/config" && cp "$MAISON/maison.json" "$MAISON/commandes.yaml
 # Page de la vue 3D du client web (0.52.0), générée par carte/3d/generer_3d.py : absente, l'écran Maison s'en passe.
 if [ -f "$MAISON/genere/android/maison3d/vue3d.html" ]; then
     mkdir -p "$ETAPE/app/config/genere/android/maison3d" && cp "$MAISON/genere/android/maison3d/vue3d.html" "$ETAPE/app/config/genere/android/maison3d/"
+    # données du rendu réaliste, quand la configuration porte une cuisson (une dizaine de Mo)
+    if [ -d "$MAISON/genere/android/maison3d/realiste" ]; then
+        cp -r "$MAISON/genere/android/maison3d/realiste" "$ETAPE/app/config/genere/android/maison3d/"
+    fi
 fi
 mkdir -p "$ETAPE/app/modeles" && cp "$POC/modeles/silero_vad.onnx" "$ETAPE/app/modeles/"
 if [ -n "$DOSSIER" ]; then

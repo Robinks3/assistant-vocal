@@ -222,7 +222,7 @@ def test_le_parent_n_accepte_que_des_cles_exactes_et_des_identifiants_surs():
 def test_les_messages_du_parent_a_la_page_sont_des_types_connus_seulement():
     js = MAISON_JS.read_text(encoding="utf-8")
     envoyes = set(re.findall(r'poster3d\(\{ type: "([a-zA-Z]+)"', js))
-    assert envoyes == {"etats", "etiquettes", "choisir", "pastilles", "mesures", "grand", "modeDeveloppeur", "disposition", "vue"}
+    assert envoyes == {"etats", "etiquettes", "choisir", "pastilles", "mesures", "grand", "modeDeveloppeur", "disposition", "vue", "realiste"}
     page = MODELE.read_text(encoding="utf-8")
     pont = set(re.findall(r"^  ([a-zA-Z]+): \[d => ", page[page.index("const PONT = {"):], re.M))
     assert envoyes <= pont
@@ -231,12 +231,14 @@ def test_les_messages_du_parent_a_la_page_sont_des_types_connus_seulement():
 # Le pont côté page, exécuté sous node
 
 NODE = shutil.which("node")
+MORCEAU = {"type": "realiste", "nom": "albedo", "rang": 0, "texte": "QUJD", "cuisson": "0123abcd"}
 
 HARNAIS = r"""
 const appels = [], envoyes = [];
 const rec = nom => (...a) => { appels.push([nom, ...a]); };
 for (const n of ["etat", "etats", "poser", "demo", "montrer", "action", "attenuer", "ensemble", "teintes", "disposition",
                  "regler", "choisir", "etiquettes", "pastilles", "mesures"]) globalThis[n] = rec(n);
+const REEL = { recevoir: rec("recevoir") };
 const JEUX = { neutre: 1, couleur: 1 };
 const PARENT = { postMessage: (m, cible) => envoyes.push([m, cible]) };
 const AUTRE = {};
@@ -320,6 +322,8 @@ def test_la_page_rejette_sans_rien_appeler_les_messages_mal_formes(tmp_path):
         {"type": "pastilles", "liste": {"a": 1}}, {"type": "pastilles", "liste": [1] * 41},
         {"type": "mesures", "charge": "texte"}, {"type": "mesures", "charge": 5}, {"type": "mesures"},
         {"type": "action", "effets": "x"}, {"type": "action", "effets": {f"e{i}": "allumer" for i in range(21)}},
+        {"type": "realiste"}, {**MORCEAU, "nom": "../x"}, {**MORCEAU, "rang": 100}, {**MORCEAU, "rang": 0.5},
+        {**MORCEAU, "texte": ""}, {**MORCEAU, "texte": 3}, {**MORCEAU, "texte": "A" * 4194305}, {**MORCEAU, "cuisson": "zz"},
         {"type": "teintes", "teintes": "x"}, {"type": "palette", "teintes": [1]},
     ]
     s = executer_pont(tmp_path, [parent(d) for d in rejetes])["recus"]
@@ -387,3 +391,36 @@ def test_le_code_de_la_page_ne_porte_aucun_appel_direct_au_serveur():
                   r"location\.(href|assign|replace)", r"window\.top", r"parent\.document"):
         assert not re.search(motif, code), motif
     assert code.count("window.parent.postMessage(") == 1, "un seul point de sortie, protégé par versHote"
+
+
+# Rendu réaliste (0.67.0) : morceaux téléchargés par la page Maison et passés à l'iframe
+
+def test_les_morceaux_du_rendu_realiste_exigent_une_session_et_un_nom_strict(service, journal, tmp_path):
+    (tmp_path / "realiste").mkdir()
+    (tmp_path / "realiste" / "albedo.0.js").write_text("donnees", encoding="ascii")
+    (tmp_path / "secret.0.js").write_text("secret", encoding="ascii")
+    service.fichier_3d = str(tmp_path / "vue3d.html")
+    adresse = "/vue3d/realiste/albedo.0.js?v=0123abcd"
+    assert statut_de(service.traiter("127.0.0.1", adresse, entetes())) == 401
+    _, _, jeton = appairer_direct(service, "habitant")
+    rep = service.traiter("127.0.0.1", adresse, entetes(jeton))
+    assert statut_de(rep) == 200 and rep[2] == b"donnees"
+    assert rep[1]["Content-Type"].startswith("text/plain") and rep[1]["X-Content-Type-Options"] == "nosniff"
+    assert rep[1]["Cache-Control"].startswith("private")
+    for mauvais in ("../secret.0.js", "..%2fsecret.0.js", "albedo.1.js", "albedo.0.js/", "Albedo.0.js", "albedo.js", ""):
+        assert statut_de(service.traiter("127.0.0.1", "/vue3d/realiste/" + mauvais, entetes(jeton))) == 404, mauvais
+
+
+@pytest.mark.skipif(NODE is None, reason="node absent")
+def test_le_pont_passe_les_morceaux_et_la_demande_de_la_page(tmp_path):
+    demande = {"type": "realiste", "cuisson": "0123abcd", "fichiers": ["albedo.0", "grain_bois.0"]}
+    s = executer_pont(tmp_path, [parent(MORCEAU)],
+                      [demande, {**demande, "fichiers": ["../x"]}, {**demande, "cuisson": "x"}, {**demande, "fichiers": ["a.0"] * 65}])
+    assert s["recus"][0] == {"retour": True, "appels": [["recevoir", "albedo", 0, "QUJD", "0123abcd"]]}
+    assert [e["retour"] for e in s["envoyes"]] == [True, False, False, False]
+
+
+def test_le_parent_ne_telecharge_que_des_morceaux_aux_noms_stricts():
+    js = MAISON_JS.read_text(encoding="utf-8")
+    assert js.count("fetch(") == 1 and 'fetch("/vue3d/realiste/" + fichiers[i]' in js
+    assert 'cles(m, ["type", "cuisson", "fichiers"])' in js and "m.fichiers.length <= 64" in js

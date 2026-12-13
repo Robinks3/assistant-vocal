@@ -65,7 +65,7 @@ DOSSIER = Path(__file__).parent / "web"
 ADRESSE_DEFAUT = "127.0.0.1"
 PORT_DEFAUT = 8767
 NOM_COOKIE = "__Host-session"
-VERSION_CLIENT = "0.12.0"
+VERSION_CLIENT = "0.13.0"
 SESSION_JOURS_DEFAUT = 30
 SESSION_PLAFOND_JOURS = 90
 INVITE_JOURS_DEFAUT = 7
@@ -149,6 +149,11 @@ CSP = ("default-src 'self'; connect-src 'self'; img-src 'self' data: blob:; styl
 # d'autre (ni réseau, ni cadre, ni formulaire, ni worker). Le texte de la page est celui du fichier, empreintes
 # recalculées si le fichier change.
 FICHIER_3D = "genere/android/maison3d/vue3d.html"
+# Données du rendu réaliste (0.67.0), à côté de la page : la page Maison les télécharge et les passe à l'iframe. Servies
+# comme du texte, jamais comme un script. Le nom est strict, il ne peut pas sortir du dossier. Gardées par le navigateur
+# seul (private) : l'adresse porte l'empreinte de la cuisson, et retirer un appareil vide son cache.
+_MORCEAU_3D = re.compile(r"/vue3d/realiste/([a-z_]{1,40}\.[0-9]{1,2}\.js)")
+_CACHE_3D = "private, max-age=2592000, immutable"
 _BLOCS_EN_LIGNE = re.compile(r"<(script|style)\b([^>]*)>(.*?)</\1\s*>", re.S | re.I)
 
 # Barre d'onglets du bas (maquette docs/maquettes/client-web/accueil.html) : Accueil, Journal, l'orbe du micro au
@@ -729,6 +734,14 @@ class ServiceWeb:
             return self.reponse(HTTPStatus.NOT_FOUND, "Introuvable.\n")
         return self.reponse(HTTPStatus.OK, texte, _HTML, _NO_CACHE, {"Content-Security-Policy": csp_vue3d(texte)})
 
+    def _morceau_3d(self, nom):
+        chemin = Path(self.fichier_3d or maison.chemin(FICHIER_3D)).parent / "realiste" / nom
+        try:
+            donnees = chemin.read_bytes()
+        except OSError:
+            return self.reponse(HTTPStatus.NOT_FOUND, "Introuvable.\n")
+        return self.reponse(HTTPStatus.OK, donnees, cache=_CACHE_3D)
+
     # Parcours HTTP
     def _ouverture_websocket(self, ip, chemin, entetes):
         if chemin == "/ws/appairage" and self.appairage:
@@ -817,6 +830,9 @@ class ServiceWeb:
             return self._fichier_protege(nom, _JS)
         if chemin == "/vue3d":
             return self._vue3d()
+        morceau = _MORCEAU_3D.fullmatch(chemin)
+        if morceau:
+            return self._morceau_3d(morceau.group(1))
         if chemin == "/api/etat":
             return self.json(HTTPStatus.OK, {"session": True, "serveur": self.version})
         if chemin == "/oublier" and self.appairage:

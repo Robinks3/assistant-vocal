@@ -1347,9 +1347,11 @@ if (params.get("panneau") === "0" || window.Maison3dAndroid || INTEGRE) panneau.
 // exact (le transport de lumière est linéaire par canal). Cette somme est faite hors de l'image, dans deux cibles
 // de rendu de la taille d'une carte (ambiance du jour ou de la nuit, lampes), et refaite seulement quand un état
 // change : le coût par pixel de l'image ne dépend plus du nombre de lampes allumées. Sans cuisson (config-exemple/,
-// tests), dans le client web (CSP sans fichier voisin) ou avec ?realiste=0, rien de tout cela n'existe et la page
+// tests) ou avec ?realiste=0, rien de tout cela n'existe et la page
 // garde son rendu en pavés. Les données arrivent par des balises script voisines de la page (realiste/*.js, des
-// morceaux base64 de 3 Mo au plus), seul moyen sûr depuis file:///android_asset/.
+// morceaux base64 de 3 Mo au plus), seul moyen sûr depuis file:///android_asset/. Dans le client web (0.67.0), la CSP
+// interdit à cette page tout chargement : elle se dit prête avec les pavés, demande ses morceaux à l'hôte et les reçoit
+// par le pont postMessage. Le rendu réaliste remplace les pavés quand tout est arrivé, sinon ils restent.
 const MAXL = 32, MAXS = 4;
 // à mettre au point avec les planches : part de l'ambiance de nuit (ciel par les fenêtres), du jour, expositions
 const REEL_AMBIANCE_NUIT = 30, REEL_AMBIANCE_JOUR = 0.6, REEL_EXPO_NUIT = 0.9, REEL_EXPO_JOUR = 3.0;
@@ -1365,6 +1367,20 @@ rendu.debug.onShaderError = (gl, programme, vs, fs) => {
   console.error("[vue3d] shader refusé :", detail.slice(0, 1500));
 };
 window.__realiste = (nom, rang, texte, cuisson) => { ((REEL.recu ||= {})[nom] ||= [])[rang] = { texte, cuisson }; };
+// morceaux demandés à l'hôte : seuls ceux de la cuisson attendue sont gardés, chacun une fois
+const REEL_DELAI_HOTE_MS = 180000;
+function reelDemander(R) {
+  const attendus = new Set(Object.entries(R.morceaux).flatMap(([nom, l]) => l.map((_, rang) => nom + "." + rang)));
+  return new Promise((ok, ko) => {
+    const fin = setTimeout(() => { REEL.recevoir = null; ko(new Error("morceaux non reçus")); }, REEL_DELAI_HOTE_MS);
+    REEL.recevoir = (nom, rang, texte, cuisson) => {
+      if (cuisson !== R.cuisson || !attendus.delete(nom + "." + rang)) return;
+      window.__realiste(nom, rang, texte, cuisson);
+      if (!attendus.size) { clearTimeout(fin); REEL.recevoir = null; ok(); }
+    };
+    versHote({ type: "realiste", cuisson: R.cuisson, fichiers: [...attendus] });
+  });
+}
 function reelOctets(texte) {
   const s = atob(texte), u = new Uint8Array(s.length);
   for (let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i);
@@ -1506,14 +1522,15 @@ const REEL_FS = `
 // place, faux sinon (la page reste alors telle qu'elle était, sans erreur).
 async function chargerReel() {
   const R = DONNEES.realiste;
-  if (!R || INTEGRE || params.get("realiste") === "0") return false;
+  if (!R || params.get("realiste") === "0") return false;
   const t0 = performance.now();
   try {
     const gl = rendu.getContext();
     if (!rendu.capabilities.isWebGL2 || !(rendu.extensions.has("EXT_color_buffer_float") || rendu.extensions.has("EXT_color_buffer_half_float")))
       throw new Error("cibles de rendu en virgule flottante absentes");
     REEL.recu = {};
-    await Promise.all(Object.values(R.morceaux).flat().map(reelScript));
+    if (INTEGRE) await reelDemander(R);
+    else await Promise.all(Object.values(R.morceaux).flat().map(reelScript));
     const lire = nom => {
       const m = REEL.recu[nom];
       const n = R.morceaux[nom].length;
@@ -2311,6 +2328,12 @@ const PONT = {
   choisir: [d => [d.id == null ? null : idSur(d.id), nb(d.duree, 0, 10000)], (id, t) => choisir(id, t)],
   etiquettes: [d => { const l = etiquettesSures(d.liste); return l ? [l] : null; }, l => etiquettes(l)],
   pastilles: [d => { const l = pastillesSures(d.liste); return l ? [l] : null; }, l => pastilles(l)],
+  realiste: [d => {
+    const nom = typeof d.nom === "string" && /^[a-z_]{1,40}$/.test(d.nom) ? d.nom : null;
+    const rang = Number.isInteger(d.rang) && d.rang >= 0 && d.rang < 100 ? d.rang : null;
+    const texte = tx(d.texte, 4194304), cuisson = typeof d.cuisson === "string" && /^[0-9a-f]{8}$/.test(d.cuisson) ? d.cuisson : null;
+    return nom && rang !== null && texte && cuisson ? [nom, rang, texte, cuisson] : null;
+  }, (n, r, t, c) => { if (REEL.recevoir) REEL.recevoir(n, r, t, c); }],
   mesures: [d => { const c = chargeSure(d.charge); return c === undefined ? null : [c]; }, c => mesures(c)],
 };
 // Types dont un champ booléen est obligatoire : un message sans lui est rejeté plutôt qu'appliqué à moitié
@@ -2334,6 +2357,8 @@ function versHote(m) {
   if (window.parent === window) return false;
   const bon = simple(m) && (
     (m.type === "pret" && typeof m.version === "string" && m.version.length <= 32)
+    || (m.type === "realiste" && /^[0-9a-f]{8}$/.test(m.cuisson) && Array.isArray(m.fichiers) && m.fichiers.length <= 64
+      && m.fichiers.every(x => /^[a-z_]{1,40}\.[0-9]{1,2}$/.test(x)))
     || (m.type === "designation" && (
       ((m.genre === "lampe" || m.genre === "pastille") && idSur(m.entite))
       || ((m.genre === "piece" || m.genre === "mesures") && idSur(m.id)))));
@@ -2365,9 +2390,10 @@ if (params.get("allumer")) poser(Object.fromEntries(params.get("allumer").split(
 if (params.get("fondu") === "1") document.body.classList.add("fondu");
 // l'appli peut maintenant envoyer les états initiaux, une fois le rendu réaliste en place (ou abandonné, dans ce cas
 // la page garde le rendu en pavés) : la WebView reste invisible jusque-là
-Promise.race([chargerReel(), new Promise(ok => setTimeout(() => { REEL.abandon = true; ok(false); }, 20000))]).then(() => {
+// dans le client web, les pavés s'affichent tout de suite et le rendu réaliste les remplace à son arrivée
+if (INTEGRE) { versHote({ type: "pret", version: DONNEES.version }); chargerReel(); }
+else Promise.race([chargerReel(), new Promise(ok => setTimeout(() => { REEL.abandon = true; ok(false); }, 20000))]).then(() => {
   if (window.Maison3dAndroid && window.Maison3dAndroid.pret) window.Maison3dAndroid.pret(DONNEES.version);
-  else versHote({ type: "pret", version: DONNEES.version });
 });
 </script>
 </body>

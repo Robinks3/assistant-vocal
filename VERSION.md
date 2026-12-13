@@ -4,6 +4,14 @@ Journal du serveur (`poc/`) et de l'appli Home Assistant (`ha-app/`). L'appli An
 `android/VERSION.md`. La version s'affiche au démarrage du serveur et dans les capacités annoncées aux
 satellites.
 
+## 0.67.0 (2026-12-13), rendu réaliste de la vue 3D dans le client web
+
+Client web 0.13.0. La vue 3D s'affiche en pavés puis passe au rendu réaliste quand la configuration porte une cuisson.
+- L'iframe garde sa CSP et son isolement : elle demande ses morceaux par `postMessage`, la page Maison les télécharge avec la
+  session et les lui passe (noms, taille et empreinte de cuisson contrôlés des deux côtés).
+- Nouvelle route `/vue3d/realiste/<nom>.<rang>.js`, sous session, servie comme du texte.
+- `deployer.sh` joint ces données à l'image.
+
 ## 0.66.0 (2026-12-13), climatisation et lampes sur prise dans le client web
 
 Écran Maison du client web 0.12.0, pièce par pièce.
