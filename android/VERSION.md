@@ -6,6 +6,11 @@ téléphones. La version et la date de compilation s'affichent dans la couche de
 tablette (un toucher dans le noir), dans l'en-tête des réglages, en pied de l'écran du téléphone et dans la
 notification du service.
 
+## 0.60.1 (2026-12-13), fenêtre des programmes : bord et plein écran
+
+Correctif (versionCode 103), vu sur la tablette. La fenêtre a un bord et un fond qui se détachent de l'accueil noir, et les
+barres d'Android ne reviennent plus quand elle s'ouvre.
+
 ## 0.60.0 (2026-12-13), choisir un programme du doigt
 
 Nouveauté (versionCode 102). « J'ai du linge à sécher » ouvre une fenêtre avec les programmes de la machine, un toucher

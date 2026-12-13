@@ -7,6 +7,7 @@ import android.graphics.drawable.ColorDrawable
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.Window
+import android.view.WindowManager
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -50,14 +51,15 @@ internal class FenetreProgrammes(private val ctx: Activity, private val p: Progr
                 text = "Fermer"
                 gravity = Gravity.CENTER
                 setPadding(dp(20), 0, dp(20), 0)
-                background = Decor.fondNeutre(ctx, 14f)
+                background = Decor.fondBouton(ctx, Couleur.CHAMP, 14f)
                 setOnClickListener { fermer() }
             }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(48)))
         }
         val pile = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(24), dp(20), dp(24), dp(24))
-            background = Decor.uni(ctx, Couleur.PANNEAU, 22f)
+            // Filet clair : sur l'accueil noir, un panneau noir n'aurait pas de bord.
+            background = Decor.degrade(ctx, Decor.melange(Couleur.PANNEAU, Couleur.CHAMP, 0.45f), Decor.melange(Couleur.PANNEAU, Couleur.CHAMP, 0.25f), 24f, Couleur.CHAMP_BORD)
             addView(entete)
             addView(message, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
                 topMargin = dp(4); bottomMargin = dp(16)
@@ -75,7 +77,14 @@ internal class FenetreProgrammes(private val ctx: Activity, private val p: Progr
             setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
             setLayout((ctx.resources.displayMetrics.widthPixels * 0.92f).toInt(), LinearLayout.LayoutParams.WRAP_CONTENT)
         }
+        // Sans le focus au moment de s'ouvrir, la fenêtre ne fait pas revenir les barres du système sur l'accueil plein écran.
+        fenetre.window?.setFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)
         fenetre.show()
+        @Suppress("DEPRECATION")
+        fenetre.window?.let {
+            it.decorView.systemUiVisibility = ctx.window.decorView.systemUiVisibility
+            it.clearFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)
+        }
         message.postDelayed(fermerSeule, DUREE_MS)
     }
 
