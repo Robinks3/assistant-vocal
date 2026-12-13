@@ -1702,6 +1702,7 @@
     var choix = vue3d.choix && pieceDe(vue3d.choix) && !pieceDe(vue3d.choix).protegee ? vue3d.choix : null;
     vue3d.choix = choix;
     $("entiere-3d").hidden = !choix;
+    $("agrandir-3d").hidden = false;
     poster3d({ type: "etats", etats: etats3d() });
     poster3d({ type: "etiquettes", liste: etiquettes3d() });
     poster3d({ type: "choisir", id: choix, duree: vue3d.premier ? 0 : 800 }, JSON.stringify(choix));
@@ -1733,6 +1734,8 @@
     vue3d.minuterie = null;
     vue3d.echec = true;
     $("entiere-3d").hidden = true;
+    agrandir3d(false);
+    $("agrandir-3d").hidden = true;
     message("texte-3d", "La vue 3D n'est pas disponible pour le moment.");
   }
 
@@ -1743,6 +1746,8 @@
     if (vue3d.minuterie) { clearTimeout(vue3d.minuterie); }
     vide3d();
     vue3d = null;
+    agrandir3d(false);
+    $("agrandir-3d").hidden = true;
     message("texte-3d", "");
   }
 
@@ -1752,15 +1757,37 @@
     vue3d.pret = true;
     vue3d.derniers = {};
     vue3d.premier = true;
+    cadrer3d();
+    poster3d({ type: "modeDeveloppeur", actif: C.modeDeveloppeur() });
+    majVue3d();
+  }
+
+  // Cadrage et taille des textes selon la place, refaits quand la vue est agrandie ou réduite.
+  function cadrer3d() {
+    if (!vue3d || !vue3d.pret) { return; }
     var largeur = $("cadre-3d").clientWidth;
     poster3d({ type: "grand", actif: true, taille: largeur < 500 ? 44 : 56, police: largeur < 500 ? 14 : 18 });
     // le plan occupe tout le cadre (la zone par défaut est celle de la tablette, où un panneau couvre la droite),
     // et sur téléphone il se voit de dessus : en perspective, les pièces du fond sont trop serrées pour leurs noms
-    poster3d({ type: "disposition", x: 0.04, y: 0.06, largeur: 0.92, hauteur: 0.84, duree_ms: 0 });
-    if (largeur < 500) { poster3d({ type: "vue", nom: "dessus" }); }
-    poster3d({ type: "modeDeveloppeur", actif: C.modeDeveloppeur() });
-    majVue3d();
+    if (grande3d) { poster3d({ type: "disposition", x: 0, y: 0, largeur: 1, hauteur: 1, duree_ms: 0 }); }
+    else { poster3d({ type: "disposition", x: 0.04, y: 0.06, largeur: 0.92, hauteur: 0.84, duree_ms: 0 }); }
+    // agrandie, elle est toujours en perspective
+    poster3d({ type: "vue", nom: largeur < 500 && !grande3d ? "dessus" : "perspective" });
   }
+
+  // Vue agrandie à toute la fenêtre. L'iframe ne change pas de place dans la page, elle se rechargerait.
+  var grande3d = false;
+  function agrandir3d(oui) {
+    if (grande3d === oui) { return; }
+    grande3d = oui;
+    $("vue-3d").classList.toggle("vue-3d--grande", oui);
+    document.documentElement.classList.toggle("page-3d-grande", oui);   // le reste de la page est caché, clavier compris
+    var b = $("agrandir-3d");
+    b.textContent = oui ? "Réduire" : "Agrandir";
+    b.setAttribute("aria-expanded", oui ? "true" : "false");
+    cadrer3d();
+  }
+  $("agrandir-3d").addEventListener("click", function () { agrandir3d(!grande3d); });
 
   // Mode développeur (Réglages) : la vue 3D cache ses détails techniques elle aussi. Envoyé à chaque changement
   // et dès que la page est prête (poster3d attend la vue prête et n'envoie pas deux fois la même valeur).
@@ -1868,6 +1895,7 @@
   }
 
   document.addEventListener("keydown", function (ev) {
+    if (ev.key === "Escape" && !volet && grande3d) { agrandir3d(false); return; }
     if (ev.key === "Escape" && volet && !volet.feuille.contains(document.activeElement)) { fermerVolet(true); }
   });
   document.addEventListener("visibilitychange", function () { if (!document.hidden) { demanderEtats(); } });

@@ -26,7 +26,7 @@ import serveur_web  # noqa: E402
 sys.path.insert(0, str(OUTIL.parent))
 import verifier_mise_en_page as outil  # noqa: E402
 
-GABARITS = {"{{version_client}}": "0.13.0", "{{version_serveur}}": "0.58.0", "{{date}}": "27/10/2026",
+GABARITS = {"{{version_client}}": "0.14.0", "{{version_serveur}}": "0.58.0", "{{date}}": "27/10/2026",
             "{{nom_assistant}}": "Iris"}
 QR = ("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='200' height='200'>"
       "<rect width='200' height='200' fill='white'/><rect x='20' y='20' width='160' height='160' fill='black'/></svg>")
@@ -759,7 +759,7 @@ def alerte_air_volet(texte, reessayer=True):
     return ('<div class="alerte alerte--icone alerte--danger" role="alert">' + I_ALERTE + f"<div>{texte}{bouton}</div></div>")
 
 
-def cadre_3d(page, iframe=True, entiere=False, echec=False):
+def cadre_3d(page, iframe=True, entiere=False, echec=False, grande=False):
     """L'écran Maison avec sa section 3D : iframe vide (la vraie page n'est pas servie ici) ou message d'échec."""
     html = montrer(page, "vue-3d")
     if iframe and not echec:
@@ -767,6 +767,13 @@ def cadre_3d(page, iframe=True, entiere=False, echec=False):
                                          'referrerpolicy="no-referrer"></iframe>')
     if entiere:
         html = montrer(html, "entiere-3d")
+    if not echec:
+        html = montrer(html, "agrandir-3d")
+    if grande:
+        assert html.count('class="carte vue-3d"') == 1
+        html = html.replace('class="carte vue-3d"', 'class="carte vue-3d vue-3d--grande"').replace(">Agrandir<", ">Réduire<")
+        assert html.count('<html lang="fr"') == 1
+        html = html.replace('<html lang="fr"', '<html class="page-3d-grande" lang="fr"')
     if echec:
         html = remplir(montrer(html, "texte-3d"), "texte-3d", "La vue 3D n'est pas disponible pour le moment.")
     return html
@@ -815,6 +822,7 @@ def variantes_maison_s_w4b():
         LONG_NOM, graphique_air().replace("CO2 :", LONG_NOM + " :"), series=("CO2", "PM2,5", "Température", "Humidité")))
     out["maison-3d"] = cadre_3d(fond)
     out["maison-3d-piece-choisie"] = cadre_3d(fond, entiere=True)
+    out["maison-3d-grande"] = cadre_3d(fond, entiere=True, grande=True)
     out["maison-3d-echec"] = cadre_3d(fond, echec=True)
     return out
 

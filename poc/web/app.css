@@ -436,6 +436,12 @@ svg.i{width:22px;height:22px;flex:none;fill:none;stroke:currentColor;stroke-widt
 .vue-3d{margin-top:var(--e3);padding:var(--e3)}
 .vue-3d-tete{display:flex;align-items:center;justify-content:space-between;gap:var(--e3);margin-bottom:var(--e2)}
 .vue-3d-tete .surtitre{margin:0}
+.vue-3d-actions{display:flex;gap:var(--e2)}
+/* Vue 3D agrandie (0.14.0) : toute la fenêtre, au-dessus des onglets et sous le volet d'un appareil */
+.vue-3d--grande{position:fixed;inset:0;z-index:15;display:flex;flex-direction:column;margin:0;border:0;border-radius:0;background:var(--fond-bas);padding:max(var(--e3),env(safe-area-inset-top)) max(var(--e3),env(safe-area-inset-right)) max(var(--e3),env(safe-area-inset-bottom)) max(var(--e3),env(safe-area-inset-left))}
+.vue-3d--grande .cadre-3d{flex:1;height:auto;min-height:0}
+.page-3d-grande{overflow:hidden}
+.page-3d-grande .contenu>:not(.vue-3d),.page-3d-grande .onglets{visibility:hidden}
 .cadre-3d{position:relative;width:100%;height:min(60vh,420px);min-height:240px;border-radius:var(--r-m);overflow:hidden;background:var(--champ)}
 .iframe-3d{display:block;width:100%;height:100%;border:0;background:transparent}
 .volet-pied{margin-top:var(--e4)}

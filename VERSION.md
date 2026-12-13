@@ -4,6 +4,13 @@ Journal du serveur (`poc/`) et de l'appli Home Assistant (`ha-app/`). L'appli An
 `android/VERSION.md`. La version s'affiche au démarrage du serveur et dans les capacités annoncées aux
 satellites.
 
+## 0.68.0 (2026-12-13), vue 3D agrandie et placards coupés
+
+Client web 0.14.0.
+- Bouton « Agrandir » : la vue 3D prend toute la fenêtre, en perspective. « Réduire » ou Échap pour revenir.
+- Rendu réaliste : l'intérieur d'un meuble coupé avec les murs (placard du sol au plafond) est sombre, il ne fait plus un bloc
+  bleu lumineux. Aucune cuisson à refaire, page 3D à régénérer.
+
 ## 0.67.0 (2026-12-13), rendu réaliste de la vue 3D dans le client web
 
 Client web 0.13.0. La vue 3D s'affiche en pavés puis passe au rendu réaliste quand la configuration porte une cuisson.

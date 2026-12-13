@@ -872,6 +872,11 @@ function vueEnsemble(theta) {
                     r: tour.amplitude > 0 ? distanceBalancement(th, PHI_TOUR, tour.amplitude) : distanceTour(PHI_TOUR) };
     return { theta: th, phi: PHI_TOUR, r: rayonTour.r, cible: new T.Vector3(0, 0.3, 0) };
   }
+  // client web : en perspective, l'appartement réel tient au plus près dans la zone, même agrandie à toute la fenêtre
+  if (INTEGRE && !vueDessus) {
+    const cible = new T.Vector3(0, 0.3, 0);
+    return { theta: ANGLE_FIXE, phi: 0.92, r: distanceQuiTient(ANGLE_FIXE, 0.92, cible, COINS, 0.94), cible };
+  }
   // bords fondus : les coins vides du cadre disparaissent de toute façon, on peut serrer un peu
   const fondu = document.body.classList.contains("fondu");
   return { theta: vueDessus ? 0 : ANGLE_FIXE, phi: vueDessus ? 0.001 : 0.92,
@@ -1452,9 +1457,9 @@ const REEL_FS_LAMPES = `#define MAXL ${MAXL}` + REEL_CARTE + `
 // et liseré lumineux sur leur tranche, tons AgX faits ici (le moteur reste sans courbe de tons pour le reste de la scène).
 const REEL_VS = `
   attribute vec2 genre; attribute float matiere;
-  varying vec2 vUv; varying vec3 vN; varying vec3 vP; flat varying int vGenre; flat varying int vMat;
+  varying vec2 vUv; varying vec3 vN; varying vec3 vP; flat varying int vGenre; flat varying int vObjet; flat varying int vMat;
   void main() {
-    vUv = uv; vN = normal; vGenre = int(genre.x + 0.5); vMat = int(matiere + 0.5);
+    vUv = uv; vN = normal; vGenre = int(genre.x + 0.5); vObjet = int(genre.y + 0.5); vMat = int(matiere + 0.5);
     vec4 w = modelMatrix * vec4(position, 1.0); vP = w.xyz;
     gl_Position = projectionMatrix * viewMatrix * w;
   }`;
@@ -1471,7 +1476,7 @@ const REEL_FS = `
   uniform highp sampler2DArray tDetail;
   uniform vec2 uTailles[8], uCentre;
   uniform float uDetail, uCiel;
-  varying vec2 vUv; varying vec3 vN; varying vec3 vP; flat varying int vGenre; flat varying int vMat;
+  varying vec2 vUv; varying vec3 vN; varying vec3 vP; flat varying int vGenre; flat varying int vObjet; flat varying int vMat;
   // grain de la photo de la matière, projeté sur la face dominante en mètres du plan (même repère que Blender)
   float grain(vec3 N) {
     vec3 P = vec3(vP.x + uCentre.x, uCentre.y - vP.z, vP.y), n = abs(vec3(N.x, -N.z, N.y));
@@ -1486,6 +1491,9 @@ const REEL_FS = `
     bool mur = vGenre == 1 || vGenre == 4;
     bool coupe = mur && uCoupe < uHaut - 0.05;
     if (!gl_FrontFacing && !mur) { gl_FragColor = fin(vec3(0.0)); return; }
+    // un meuble du sol au plafond (placard) est coupé avec les murs : son intérieur reste sombre, seule sa tranche est
+    // soulignée. Le bleu plein d'un mur mince y ferait un grand bloc lumineux.
+    if (!gl_FrontFacing && vObjet > 0) { gl_FragColor = fin(vec3(0.085, 0.08, 0.072)); return; }
     if (!gl_FrontFacing || (coupe && vP.y > uCoupe - 0.012)) { gl_FragColor = fin(uSection * uLisere); return; }
     vec3 alb = texture2D(tAlbedo, vUv).rgb;
     vec3 N = normalize(vN), V = normalize(cameraPosition - vP);
@@ -2116,7 +2124,7 @@ window.vue3d = {
   lampes: () => DONNEES.lampes.map(l => ({ entite: l.entite, nom: l.nom, piece: l.piece, on: lampes.get(l.entite).on })),
   // 0.6.0 : télé et enceintes connues de la page, avec l'état et le volume montrés
   medias: () => (DONNEES.medias || []).map(m => { const o = medias.get(m.entite); return { entite: m.entite, alias: m.alias, nom: m.nom, type: m.type, etat: o.etat, volume: o.volume }; }),
-  vue: nom => { vueDessus = nom === "dessus"; document.getElementById("b-vue").textContent = vueDessus ? "Vue en perspective" : "Vue de dessus"; cadrer(); },
+  vue: nom => { vueDessus = nom === "dessus"; document.getElementById("b-vue").textContent = vueDessus ? "Vue en perspective" : "Vue de dessus"; if (visee) montrer(visee, 1); else cadrer(); },
   montrer, ensemble,
   murs: h => reglerMurs(Math.max(0.2, Math.min(DONNEES.hauteur, h))),
   jour: reglerJour,

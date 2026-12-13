@@ -424,3 +424,18 @@ def test_le_parent_ne_telecharge_que_des_morceaux_aux_noms_stricts():
     js = MAISON_JS.read_text(encoding="utf-8")
     assert js.count("fetch(") == 1 and 'fetch("/vue3d/realiste/" + fichiers[i]' in js
     assert 'cles(m, ["type", "cuisson", "fichiers"])' in js and "m.fichiers.length <= 64" in js
+
+
+def test_la_vue_agrandie_reste_sous_le_volet_et_ne_deplace_pas_l_iframe():
+    css = (RACINE / "poc" / "web" / "app.css").read_text(encoding="utf-8")
+    z = {c: int(re.search(r"\." + c + r"\{[^}]*z-index:(\d+)", css).group(1)) for c in ("onglets", "vue-3d--grande", "voile")}
+    assert z["onglets"] < z["vue-3d--grande"] < z["voile"]
+    js = MAISON_JS.read_text(encoding="utf-8")
+    corps = js[js.index("function agrandir3d("):js.index('$("agrandir-3d").addEventListener')]
+    assert "appendChild" not in corps and 'classList.toggle("page-3d-grande", oui)' in corps
+    assert ".page-3d-grande .contenu>:not(.vue-3d),.page-3d-grande .onglets{visibility:hidden}" in css
+
+
+def test_un_meuble_coupe_n_a_pas_l_interieur_lumineux_d_un_mur():
+    page = MODELE.read_text(encoding="utf-8")
+    assert page.index("if (!gl_FrontFacing && vObjet > 0)") < page.index("fin(uSection * uLisere)")
