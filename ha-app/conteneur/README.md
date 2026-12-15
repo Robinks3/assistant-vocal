@@ -33,7 +33,7 @@ la boucle locale de la machine. Depuis un PC, avec le même port des deux côté
 Pour ouvrir le client web depuis n'importe quel téléphone du Wi-Fi, micro compris (un navigateur n'ouvre le micro que
 sur une adresse https au certificat valide), il faut un sous-domaine d'une zone gérée chez OVH.
 
-1. Dans `.env` : `NOM_LOCAL=<nom complet>`, `COURRIEL_LETSENCRYPT=<adresse>`, `HTTPS_PUBLIE=443`.
+1. Dans `.env` : `NOM_LOCAL=<nom complet>` et `HTTPS_PUBLIE=443` (`COURRIEL_LETSENCRYPT=<adresse>` est facultatif).
 2. Dans `maison.json`, section `client_web` : `hote` égal à `NOM_LOCAL`, `https` à
    `{"port": 8443, "certificat": "https/certificat.pem", "cle": "https/cle.pem"}`, et `wifi_invites` à la liste des
    réseaux dont les téléphones entrent comme invités sans appairage (par exemple `["192.168.1.0/24"]`, réseaux privés

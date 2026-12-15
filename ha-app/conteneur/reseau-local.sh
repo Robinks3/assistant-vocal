@@ -5,7 +5,7 @@
 #
 #   reseau-local.sh cles        saisie des clés de l'API d'OVH (invisibles, dans ovh.env lisible par son seul
 #                               propriétaire). Les créer sur https://eu.api.ovh.com/createToken/ avec les seuls droits
-#                               GET, POST, PUT et DELETE sur /domain/zone/<zone>/*
+#                               GET, POST, PUT et DELETE sur /domain/zone/<zone>/* (NOM_LOCAL réglé avant)
 #   reseau-local.sh adresse     met l'enregistrement A du nom à l'adresse locale actuelle, s'il a changé
 #   reseau-local.sh certificat  obtient ou renouvelle le certificat (image goacme/lego), le copie dans donnees/https
 #   reseau-local.sh tout        adresse puis certificat (la minuterie quotidienne lance celui-ci)
@@ -51,6 +51,7 @@ PY
 
 cles() {
     local cle secret client
+    [ -n "$NOM" ] || { echo "Ajouter d'abord NOM_LOCAL=<nom complet> au fichier .env." >&2; exit 1; }
     read -rsp "Application key d'OVH (invisible) : " cle; echo
     read -rsp "Application secret d'OVH (invisible) : " secret; echo
     read -rsp "Consumer key d'OVH (invisible) : " client; echo
@@ -58,7 +59,8 @@ cles() {
     printf 'OVH_ENDPOINT=ovh-eu\nOVH_APPLICATION_KEY=%s\nOVH_APPLICATION_SECRET=%s\nOVH_CONSUMER_KEY=%s\n' \
         "$cle" "$secret" "$client" > ovh.env
     chmod 600 ovh.env
-    if ovh GET /auth/currentCredential >/dev/null; then echo "Clés acceptées par OVH."
+    # Contrôle avec les seuls droits demandés (la zone), pas /auth/currentCredential qui en exige d'autres.
+    if ovh GET "/domain/zone/${NOM#*.}/record?fieldType=A" >/dev/null; then echo "Clés acceptées par OVH pour la zone ${NOM#*.}."
     else rm -f ovh.env; echo "OVH refuse ces clés, rien n'a été enregistré." >&2; exit 1; fi
 }
 
@@ -83,12 +85,13 @@ adresse() {
 
 certificat() {
     exiger_nom
-    [ -n "$COURRIEL" ] || { echo "Ajouter COURRIEL_LETSENCRYPT=<adresse> au fichier .env (avis d'expiration)." >&2; exit 1; }
     mkdir -p lego donnees/https
+    local courriel=()  # facultatif : Let's Encrypt n'envoie plus d'avis d'expiration
+    [ -z "$COURRIEL" ] || courriel=(--email "$COURRIEL")
     local action=run
     [ -f "lego/certificates/$NOM.crt" ] && action="renew --days 30"
     # shellcheck disable=SC2086
-    docker run --rm --env-file ovh.env -v "$PWD/lego:/lego" "$LEGO" --path /lego --accept-tos --email "$COURRIEL" \
+    docker run --rm --env-file ovh.env -v "$PWD/lego:/lego" "$LEGO" --path /lego --accept-tos "${courriel[@]}" \
         --dns ovh --domains "$NOM" $action
     install -m 644 "lego/certificates/$NOM.crt" donnees/https/certificat.pem
     install -m 600 "lego/certificates/$NOM.key" donnees/https/cle.pem

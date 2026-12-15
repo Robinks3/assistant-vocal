@@ -4,6 +4,11 @@ Journal du serveur (`poc/`) et de l'appli Home Assistant (`ha-app/`). L'appli An
 `android/VERSION.md`. La version s'affiche au démarrage du serveur et dans les capacités annoncées aux
 satellites.
 
+## 0.69.1 (2026-12-15), clés d'OVH limitées à la zone
+
+- `reseau-local.sh cles` contrôle les clés sur la zone de `NOM_LOCAL`, seul droit donné, et non plus sur
+  `/auth/currentCredential`. Le courriel de Let's Encrypt devient facultatif.
+
 ## 0.69.0 (2026-12-15), client web sur le Wi-Fi de la maison
 
 Client web 0.15.0.

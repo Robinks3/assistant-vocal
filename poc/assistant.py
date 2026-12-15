@@ -111,7 +111,7 @@ _EX_ARTISTE_3 = str(_TEXTES_MUSIQUE.get("exemple_artiste_3") or _EX_ARTISTE)
 SCRIPT_LANCER = str(MUSIQUE_MAISON.get("script_lancer") or "")
 LLM_MAISON = maison.CONFIG.get("llm") or {}
 
-VERSION = "0.69.0"
+VERSION = "0.69.1"
 DATE_VERSION = "2026-12-15"
 
 ICI = Path(__file__).resolve().parent
