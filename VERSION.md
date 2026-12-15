@@ -4,6 +4,17 @@ Journal du serveur (`poc/`) et de l'appli Home Assistant (`ha-app/`). L'appli An
 `android/VERSION.md`. La version s'affiche au démarrage du serveur et dans les capacités annoncées aux
 satellites.
 
+## 0.69.0 (2026-12-15), client web sur le Wi-Fi de la maison
+
+Client web 0.15.0.
+- Écoute chiffrée du réseau local (`client_web.https`) : même service que la boucle locale, certificat du nom de
+  `client_web.hote`, relu sans redémarrage quand il est renouvelé. Le micro du téléphone marche, la page étant en https.
+- Invité du Wi-Fi (`client_web.wifi_invites`) : un téléphone sans session venu d'un réseau privé listé entre comme
+  invité partagé, sans appairage. Il voit Maison, Météo et Demander selon les droits du rôle invité, jamais le journal,
+  les routines, les réglages ni la gestion des appareils. Un appareil appairé garde sa session sur le Wi-Fi.
+- `ha-app/conteneur/reseau-local.sh` : clés d'OVH saisies sur la machine, enregistrement A tenu à l'adresse locale,
+  certificat Let's Encrypt par le DNS (lego), minuterie quotidienne. `HTTPS_PUBLIE=443` publie l'écoute chiffrée.
+
 ## 0.68.0 (2026-12-13), vue 3D agrandie et placards coupés
 
 Client web 0.14.0.

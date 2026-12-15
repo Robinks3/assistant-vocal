@@ -76,7 +76,7 @@ def test_phrases_exige_un_jeton():
 def test_compose_ne_publie_que_le_port_chiffre_et_cloisonne_les_cles():
     services = yaml.safe_load((CONTENEUR / "compose.yaml").read_text(encoding="utf-8"))["services"]
     assert [p for s in services.values() for p in s.get("ports", [])] == [
-        "8766:8766", "127.0.0.1:${PORT_WEB:-8767}:${PORT_WEB:-8767}"]
+        "8766:8766", "127.0.0.1:${PORT_WEB:-8767}:${PORT_WEB:-8767}", "${HTTPS_PUBLIE:-127.0.0.1:8443}:8443"]
     assert "secrets.env" not in services["phrases"]["env_file"] and "env_file" not in services["piper"]
     alias = {a for s in services.values() for a in ((s.get("networks") or {}).get("default") or {}).get("aliases", [])}
     serveur = (RACINE / "poc" / "serveur_satellite.py").read_text(encoding="utf-8")

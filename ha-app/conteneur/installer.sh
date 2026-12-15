@@ -17,12 +17,12 @@ VERSION="$(sed -n 's/^version: *"\{0,1\}\([0-9.]*\).*/\1/p' "$ICI/../jarvis/conf
 ETAPE="$(mktemp -d)"
 trap 'rm -rf "$ETAPE"' EXIT
 ASSISTANT_VOCAL_CONFIG="$MAISON" bash "$ICI/../deployer.sh" --dossier "$ETAPE/image"
-cp "$ICI/compose.yaml" "$ICI/lancer-phrases.py" "$ICI/saisir-cles.sh" "$ICI/code-web.sh" "$ETAPE/"
+cp "$ICI/compose.yaml" "$ICI/lancer-phrases.py" "$ICI/saisir-cles.sh" "$ICI/code-web.sh" "$ICI/reseau-local.sh" "$ETAPE/"
 printf 'ASSISTANT_VERSION=%s\n' "$VERSION" > "$ETAPE/version.env"
 tar -C "$ETAPE" -cf - . | ssh "$HOTE" 'set -e
 d=~/assistant-vocal; mkdir -p "$d"; rm -rf "$d/image"
 tar --no-same-owner -C "$d" -xf -
-cd "$d"; chmod 700 .; chmod 755 saisir-cles.sh code-web.sh; chmod 644 lancer-phrases.py
+cd "$d"; chmod 700 .; chmod 755 saisir-cles.sh code-web.sh reseau-local.sh; chmod 644 lancer-phrases.py
 # Les autres réglages de .env (VOIX, FUSEAU, PORT_WEB), propres à la machine, sont gardés.
 { cat version.env; if [ -f .env ]; then grep -v "^ASSISTANT_VERSION=" .env || true; fi; } > .env.neuf
 mv .env.neuf .env; rm version.env

@@ -24,15 +24,26 @@
 
   function etat() {
     fetch('/api/etat', { credentials: 'same-origin', cache: 'no-store' }).then(function (r) {
+      return r.ok ? r.json().then(function (j) { return { ok: true, wifi: !!(j && j.wifi) }; }, function () {
+        return { ok: true, wifi: false };
+      }) : { ok: false, wifi: false };
+    }).then(function (r) {
       var connecte = r.ok;
       $('carte-appairage').hidden = connecte;
       $('carte-connecte').hidden = !connecte;
       // La barre du bas et les réglages ne servent qu'à un appareil appairé.
       $('onglets').hidden = !connecte;
-      $('lien-reglages').hidden = !connecte;
+      $('lien-reglages').hidden = !connecte || r.wifi;
+      // Invité du Wi-Fi : ni journal ni réglages, l'appairage reste proposé pour devenir un vrai appareil.
+      if (r.wifi) {
+        var j = document.querySelector('#onglets a[href="/journal"]');
+        if (j) { j.hidden = true; }
+        $('carte-appairage').hidden = false;
+      }
       // Client installable (S-W9) : la coquille n'est gardée hors ligne que pour un appareil appairé.
-      if (connecte && window.Client) { window.Client.installerHorsLigne(); }
-      if (connecte) { statut('Connecté', 'ok'); }
+      if (connecte && !r.wifi && window.Client) { window.Client.installerHorsLigne(); }
+      if (connecte && r.wifi) { statut('Invité du Wi-Fi', 'ok'); }
+      else if (connecte) { statut('Connecté', 'ok'); }
       else { statut('Appareil non appairé', 'assistant'); }
     }).catch(function () {
       statut('Serveur injoignable', 'danger');

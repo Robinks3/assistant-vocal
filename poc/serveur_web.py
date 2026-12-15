@@ -39,10 +39,13 @@ import base64
 import hashlib
 import hmac
 import html
+import ipaddress
 import itertools
 import json
+import os
 import re
 import secrets
+import ssl
 import time
 from collections import deque
 from http import HTTPStatus
@@ -63,9 +66,10 @@ import routines_web
 
 DOSSIER = Path(__file__).parent / "web"
 ADRESSE_DEFAUT = "127.0.0.1"
+ADRESSE_RESEAU = "0.0.0.0"   # écoute chiffrée du réseau local (client_web.https), dans le conteneur
 PORT_DEFAUT = 8767
 NOM_COOKIE = "__Host-session"
-VERSION_CLIENT = "0.14.0"
+VERSION_CLIENT = "0.15.0"
 SESSION_JOURS_DEFAUT = 30
 SESSION_PLAFOND_JOURS = 90
 INVITE_JOURS_DEFAUT = 7
@@ -138,6 +142,16 @@ MESSAGES_TOUT_ROLE = frozenset({"moi", "abonner_journal", "desabonner_journal", 
                                 "defi", "preuve", "demande_texte", "demande_voix", "etats", "regler", "air_historique", "meteo"}
                                | routines_web.GENRES)
 
+# Invité du Wi-Fi (0.69.0) : un navigateur sans session qui arrive d'un réseau de client_web.wifi_invites, sur l'écoute
+# chiffrée du réseau local, est servi comme un appareil invité partagé, sans appairage. Il ne garde rien : ni journal,
+# ni routines, ni vie privée, ni gestion des appareils. Son identifiant n'est pas hexadécimal, il ne peut donc pas
+# rencontrer celui d'un appareil appairé (secrets.token_hex).
+IDENTITE_WIFI = "web:wifi"
+APPAREIL_WIFI = {"id": "wifi", "nom": "Invité du Wi-Fi", "role": "invite", "cree": 0, "dernier": None, "expire": None}
+PAGES_WIFI = frozenset({"/maison", "/meteo", "/demander", "/ecouter"})
+ONGLETS_WIFI = frozenset({"accueil", "demander", "maison", "meteo"})
+MESSAGES_WIFI = frozenset({"moi", "demande_texte", "demande_voix", "etats", "regler", "air_historique", "meteo"})
+
 # Politique de contenu de la note 4.7, avec frame-ancestors 'none' (aucune page ne s'encadre dans un autre site).
 CSP = ("default-src 'self'; connect-src 'self'; img-src 'self' data: blob:; style-src 'self'; script-src 'self'; "
        "object-src 'none'; worker-src 'self'; manifest-src 'self'; media-src 'self' blob:; frame-src 'self'; "
@@ -173,10 +187,13 @@ _ICONES_ONGLETS = {
 _MODELE_ONGLETS = re.compile(r"\{\{onglets(-cache)?:(\w+)\}\}")
 
 
-def barre_onglets(actif, nom_assistant, cache=False):
-    """Le HTML de la barre du bas, onglet `actif` allumé. Seul le nom de l'assistant vient de l'extérieur : échappé."""
+def barre_onglets(actif, nom_assistant, cache=False, wifi=False):
+    """Le HTML de la barre du bas, onglet `actif` allumé. Seul le nom de l'assistant vient de l'extérieur : échappé.
+    wifi : la barre de l'invité du Wi-Fi, sans le journal."""
     morceaux = []
     for cle, lien, libelle in ONGLETS:
+        if wifi and cle not in ONGLETS_WIFI:
+            continue
         icone = ('<svg class="i" aria-hidden="true" focusable="false" viewBox="0 0 24 24">'
                  + _ICONES_ONGLETS[cle] + "</svg>")
         courant = ' aria-current="page"' if cle == actif else ""
@@ -398,6 +415,68 @@ def hote_serve():
     return v if re.fullmatch(r"[a-z0-9]([a-z0-9.-]*[a-z0-9])?", v) else ""
 
 
+def reseaux_wifi(valeur=None):
+    """Réseaux de client_web.wifi_invites dont les navigateurs entrent comme invités sans appairage. Seuls des réseaux
+    privés sont retenus : jamais la boucle locale (le tunnel et Tailscale Serve y arrivent), jamais une adresse publique
+    ni l'espace partagé 100.64.0.0/10 de Tailscale. Une valeur illisible est ignorée."""
+    brut = maison.CLIENT_WEB.get("wifi_invites") if valeur is None else valeur
+    sortie = []
+    for v in brut if isinstance(brut, list) else []:
+        try:
+            r = ipaddress.ip_network(str(v).strip(), strict=False)
+        except ValueError:
+            print(f"client_web.wifi_invites : réseau illisible ignoré ({str(v)[:40]})")
+            continue
+        if r.is_loopback or not r.is_private or r.prefixlen < (8 if r.version == 4 else 32):
+            print(f"client_web.wifi_invites : réseau refusé ({r}), seul un réseau local privé est permis")
+            continue
+        sortie.append(r)
+    return tuple(sortie)
+
+
+def ecoute_https():
+    """(port, certificat, clé) de l'écoute chiffrée du réseau local (client_web.https), chemins relatifs au dossier de
+    données, ou None si elle n'est pas réglée."""
+    h = maison.CLIENT_WEB.get("https")
+    if not isinstance(h, dict):
+        return None
+    port = maison.entier(h, "port", 0)
+    cert, cle = h.get("certificat"), h.get("cle")
+    if not (0 < port < 65536 and isinstance(cert, str) and isinstance(cle, str) and cert and cle):
+        return None
+    return port, cert, cle
+
+
+class ContexteHttps:
+    """Contexte TLS de l'écoute du réseau local. Le certificat renouvelé est relu sans redémarrage : recharger() le
+    recharge dans le même contexte quand l'un des deux fichiers a changé, les connexions suivantes en profitent."""
+
+    def __init__(self, certificat, cle):
+        self.certificat, self.cle = Path(certificat), Path(cle)
+        self.ssl = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        self.ssl.minimum_version = ssl.TLSVersion.TLSv1_2
+        self._dates = None
+        self.recharger()
+
+    def _lire_dates(self):
+        return (os.stat(self.certificat).st_mtime_ns, os.stat(self.cle).st_mtime_ns)
+
+    def recharger(self):
+        """Vrai si le certificat a été (re)chargé. Une erreur de lecture garde l'ancien certificat, sauf au départ."""
+        try:
+            dates = self._lire_dates()
+            if dates == self._dates:
+                return False
+            self.ssl.load_cert_chain(self.certificat, self.cle)
+        except (OSError, ssl.SSLError) as e:
+            if self._dates is None:
+                raise
+            print(f"Client web : certificat non rechargé ({type(e).__name__}), l'ancien reste en service")
+            return False
+        self._dates = dates
+        return True
+
+
 def duree_session_s():
     return maison.entier(maison.CLIENT_WEB, "session_jours", SESSION_JOURS_DEFAUT) * 86400
 
@@ -447,8 +526,9 @@ class Connexion:
 class ServiceWeb:
     """Le traitement d'une requête, sans réseau : (statut, en-têtes, corps) ou None pour laisser passer."""
 
-    def __init__(self, port, version, date, sessions=None, hote=None, nom=None):
+    def __init__(self, port, version, date, sessions=None, hote=None, nom=None, wifi=None):
         self.port = port
+        self.wifi = reseaux_wifi() if wifi is None else tuple(wifi)  # réseaux des invités du Wi-Fi
         self.version = str(version)
         self.date = date
         self.sessions = sessions if sessions is not None else Sessions(duree_session_s())
@@ -607,7 +687,21 @@ class ServiceWeb:
         self.evenement("ha", message)
 
     def _appareil(self, identite):
+        if identite == IDENTITE_WIFI:
+            return dict(APPAREIL_WIFI) if self.wifi and self.appairage else None
         return self.appairage.appareils.par_identite(identite) if self.appairage else None
+
+    def est_wifi(self, ip):
+        """Vrai si l'adresse appartient à un réseau des invités du Wi-Fi."""
+        if not self.wifi or not ip:
+            return False
+        try:
+            a = ipaddress.ip_address(str(ip).split("%")[0])
+        except ValueError:
+            return False
+        if a.version == 6 and a.ipv4_mapped:
+            a = a.ipv4_mapped
+        return any(a in r for r in self.wifi)
 
     def _est_proprietaire(self, identite):
         a = self._appareil(identite)
@@ -644,15 +738,25 @@ class ServiceWeb:
             return "origine refusée"
         return None
 
-    def session_de(self, entetes):
+    def session_de(self, entetes, ip=None):
         """(session, None) pour un cookie valide d'un appareil connu, sinon (None, cause). Quand l'appairage est
-        branché, une session dont l'appareil a été retiré est refusée même si son cookie vit encore."""
+        branché, une session dont l'appareil a été retiré est refusée même si son cookie vit encore. Sans session
+        valide, un navigateur d'un réseau des invités du Wi-Fi reçoit la session partagée de l'invité (ip : son
+        adresse, celle de la connexion, jamais un en-tête)."""
+        session, cause = self._session_cookie(entetes)
+        if not session and self.appairage and self.est_wifi(ip):
+            return {"identite": IDENTITE_WIFI, "wifi": True}, None
+        return session, cause
+
+    def _session_cookie(self, entetes):
         jeton, cause = lire_cookie(entetes)
         if not jeton:
             return None, cause
         session, cause = self.sessions.verifier(jeton)
         if not session:
             return None, cause
+        if session["identite"] == IDENTITE_WIFI:
+            return None, "appareil inconnu"
         if self.appairage:
             if self._appareil(session["identite"]) is None:
                 return None, "appareil inconnu"
@@ -702,10 +806,11 @@ class ServiceWeb:
             return self.reponse(HTTPStatus.NOT_FOUND, "Introuvable.\n")
         return self.reponse(HTTPStatus.OK, texte.replace("{{version_client}}", VERSION_CLIENT), _JS, _NO_CACHE)
 
-    def page(self, nom_fichier):
+    def page(self, nom_fichier, wifi=False):
         """Une page HTML dont les modèles {{...}} sont remplis (valeurs échappées)."""
         modele = (DOSSIER / nom_fichier).read_text(encoding="utf-8")
-        modele = _MODELE_ONGLETS.sub(lambda m: barre_onglets(m.group(2), self.nom, cache=bool(m.group(1))), modele)
+        modele = _MODELE_ONGLETS.sub(lambda m: barre_onglets(m.group(2), self.nom, cache=bool(m.group(1)), wifi=wifi),
+                                     modele)
         valeurs = {"nom_assistant": self.nom, "version_client": VERSION_CLIENT, "version_serveur": self.version,
                    "date": self.date}
         for cle, v in valeurs.items():
@@ -717,9 +822,9 @@ class ServiceWeb:
         corps = self.page(nom) if genre == _HTML else (DOSSIER / nom).read_bytes()
         return self.reponse(HTTPStatus.OK, corps, genre, cache)
 
-    def _fichier_protege(self, nom, genre, cache=_NO_CACHE):
+    def _fichier_protege(self, nom, genre, cache=_NO_CACHE, wifi=False):
         try:
-            corps = self.page(nom) if genre == _HTML else (DOSSIER / nom).read_bytes()
+            corps = self.page(nom, wifi) if genre == _HTML else (DOSSIER / nom).read_bytes()
         except OSError:
             return self.reponse(HTTPStatus.NOT_FOUND, "Introuvable.\n")
         return self.reponse(HTTPStatus.OK, corps, genre, cache)
@@ -743,20 +848,21 @@ class ServiceWeb:
         return self.reponse(HTTPStatus.OK, donnees, cache=_CACHE_3D)
 
     # Parcours HTTP
-    def _ouverture_websocket(self, ip, chemin, entetes):
+    def _ouverture_websocket(self, ip, chemin, entetes, chiffre=True):
+        ip_wifi = ip if chiffre else None
         if chemin == "/ws/appairage" and self.appairage:
             if sum(1 for c in self.connexions.values() if c.genre == "appairage") >= MAX_APPAIRAGES_WS:
                 refus_journal(ip, "trop de connexions")
                 return self.refus(HTTPStatus.SERVICE_UNAVAILABLE)
             return None
         if chemin == "/ws" and self.appairage:
-            session, cause = self.session_de(entetes)
+            session, cause = self.session_de(entetes, ip_wifi)
             if not session:
                 refus_journal(ip, cause)
                 return self.refus(HTTPStatus.UNAUTHORIZED)
             return None
         # Un chemin inconnu n'apprend rien : même refus qu'une session absente quand il n'y en a pas.
-        session, cause = self.session_de(entetes)
+        session, cause = self.session_de(entetes, ip_wifi)
         if not session:
             refus_journal(ip, cause)
             return self.refus(HTTPStatus.UNAUTHORIZED)
@@ -785,8 +891,9 @@ class ServiceWeb:
         return self.json(HTTPStatus.OK, {"ok": True, "dernier": bool(dernier)}, {
             "Set-Cookie": en_tete_cookie_efface(), "Clear-Site-Data": '"cache", "cookies", "storage"'})
 
-    def traiter(self, ip, chemin, entetes):
-        """(statut, en-têtes, corps) pour une requête HTTP, ou None quand la requête peut devenir un WebSocket."""
+    def traiter(self, ip, chemin, entetes, chiffre=True):
+        """(statut, en-têtes, corps) pour une requête HTTP, ou None quand la requête peut devenir un WebSocket.
+        chiffre : la requête vient de l'écoute chiffrée, seule à servir l'invité du Wi-Fi."""
         cause = self.controle_entree(entetes)
         if cause:
             refus_journal(ip, cause)
@@ -794,7 +901,7 @@ class ServiceWeb:
         self._entretien()
         chemin = chemin.split("?", 1)[0].split("#", 1)[0]
         if "websocket" in (entetes.get("Upgrade") or "").lower():
-            return self._ouverture_websocket(ip, chemin, entetes)
+            return self._ouverture_websocket(ip, chemin, entetes, chiffre)
         if chemin in FICHIERS:
             try:
                 return self.fichier(chemin)
@@ -808,17 +915,19 @@ class ServiceWeb:
         if chemin == "/appairage/fin":
             return self._fin_appairage(ip, entetes)
         # Tout le reste exige une session valide, y compris les chemins qui n'existent pas.
-        session, cause = self.session_de(entetes)
+        session, cause = self.session_de(entetes, ip if chiffre else None)
         if chemin in PAGES_PROTEGEES:
             nom, proprietaire = PAGES_PROTEGEES[chemin]
             if not session:
                 refus_journal(ip, "chemin protégé sans session")
                 return self.reponse(HTTPStatus.SEE_OTHER, "",
                                     en_plus={"Location": "/appairage", **purge_si_revoque(cause)})
+            if session.get("wifi") and chemin not in PAGES_WIFI:
+                return self.reponse(HTTPStatus.SEE_OTHER, "", en_plus={"Location": "/maison"})
             if proprietaire and not self._est_proprietaire(session["identite"]):
                 refus_journal(ip, "droit insuffisant")
                 return self.reponse(HTTPStatus.SEE_OTHER, "", en_plus={"Location": "/reglages"})
-            return self._fichier_protege(nom, _HTML)
+            return self._fichier_protege(nom, _HTML, wifi=bool(session.get("wifi")))
         if not session:
             refus_journal(ip, cause)
             return self.reponse(HTTPStatus.UNAUTHORIZED, "Connexion requise.\n", en_plus=purge_si_revoque(cause))
@@ -834,7 +943,8 @@ class ServiceWeb:
         if morceau:
             return self._morceau_3d(morceau.group(1))
         if chemin == "/api/etat":
-            return self.json(HTTPStatus.OK, {"session": True, "serveur": self.version})
+            etat = {"session": True, "serveur": self.version}
+            return self.json(HTTPStatus.OK, {**etat, "wifi": True} if session.get("wifi") else etat)
         if chemin == "/oublier" and self.appairage:
             return self._oublier(ip, session, entetes)
         return self.reponse(HTTPStatus.NOT_FOUND, "Introuvable.\n")
@@ -941,6 +1051,8 @@ class ServiceWeb:
             raise AW.ErreurAppairage("droit")
         proprietaire = a["role"] == AW.ROLE_PROPRIETAIRE
         genre = msg.get("type")
+        if conn.identite == IDENTITE_WIFI and genre not in MESSAGES_WIFI:
+            raise AW.ErreurAppairage("droit")
         if genre == "moi":
             dernier = proprietaire and sum(1 for x in self.appairage.appareils.tous()
                                            if x["role"] == AW.ROLE_PROPRIETAIRE) == 1
@@ -1135,21 +1247,28 @@ class ServiceWeb:
             await self.boucle_appairage(ws)
             return
         if chemin == "/ws" and self.appairage:
-            session, _ = self.session_de(ws.request.headers)
+            chiffre = ws.transport.get_extra_info("ssl_object") is not None
+            ip = ws.remote_address[0] if ws.remote_address and chiffre else None
+            session, _ = self.session_de(ws.request.headers, ip)
             if session:
                 await self.boucle_client(ws, session["identite"])
                 return
         await ws.close(code=1008, reason="refusé")
 
 
-async def demarrer(adresse, port, version, sessions=None, service=None):
+RECHARGER_CERTIFICAT_S = 6 * 3600
+
+
+async def demarrer(adresse, port, version, sessions=None, service=None, https=None):
     """Démarre le serveur HTTP du client web sur adresse:port (port 0 : un port libre, pour les tests). Renvoie le
-    serveur websockets, comme administration.demarrer."""
+    serveur websockets, comme administration.demarrer. https : un ContexteHttps pour l'écoute chiffrée du réseau local,
+    qui partage le service de l'écoute de la boucle locale (son port reste celui de la boucle, seul accepté dans Host
+    avec le nom de client_web.hote)."""
     service = service or ServiceWeb(port, version, maison.maintenant().strftime("%d/%m/%Y"), sessions)
 
     def avant(connexion, requete):
         ip = connexion.remote_address[0] if connexion.remote_address else ""
-        rep = service.traiter(ip, requete.path, requete.headers)
+        rep = service.traiter(ip, requete.path, requete.headers, chiffre=https is not None)
         if rep is None:
             return None
         statut, entetes, corps = rep
@@ -1163,7 +1282,15 @@ async def demarrer(adresse, port, version, sessions=None, service=None):
 
     serveur = await websockets.serve(service.traiter_websocket, adresse, port, process_request=avant,
                                      process_response=apres, max_size=TAILLE_MESSAGE_VOIX,
-                                     ping_interval=20)
-    service.port = serveur.sockets[0].getsockname()[1]
+                                     ping_interval=20, ssl=https.ssl if https else None)
+    if https:
+        async def recharger():  # certificat renouvelé (Let's Encrypt, 90 jours) : relu sans redémarrer
+            while True:
+                await asyncio.sleep(RECHARGER_CERTIFICAT_S)
+                if https.recharger():
+                    print("Client web : certificat de l'écoute chiffrée rechargé")
+        serveur.tache_certificat = asyncio.ensure_future(recharger())
+    else:
+        service.port = serveur.sockets[0].getsockname()[1]
     serveur.service_web = service
     return serveur

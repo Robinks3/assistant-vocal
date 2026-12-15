@@ -77,7 +77,8 @@ ADMINISTRATION = CONFIG.get("administration") if isinstance(CONFIG.get("administ
 # appareil et par fenêtre, pour le texte et pour la voix, selon le rôle, lot S-W3), maison (écran Maison, lot S-W4a :
 # reglage_attente_s, pieces avec leurs lumières, leur télé et leur drapeau protegee, roles), meteo (écran Météo et mer,
 # lot S-W5 : roles, true pour chaque rôle qui voit l'écran). Voir serveur_web.py, demande_web.py, maison_web.py,
-# meteo_web.py.
+# meteo_web.py. Depuis 0.69.0 : https (écoute chiffrée du réseau local : port, certificat et clé relatifs au dossier de
+# données) et wifi_invites (réseaux privés dont les téléphones entrent comme invités sans appairage).
 CLIENT_WEB = CONFIG.get("client_web") if isinstance(CONFIG.get("client_web"), dict) else {}
 # Section journal (0.39.0) : conserver_jours (durée de garde de l'historique qui contient les phrases), taille_max_ko
 # et fichiers_max (rotation du journal des durées, qui ne contient aucune phrase), phrases_dans_la_console

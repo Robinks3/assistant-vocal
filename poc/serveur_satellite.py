@@ -2166,6 +2166,20 @@ async def servir(args):
             service_web.routines = routines_pour_web(moteur)  # écran Routines (S-W6) : même moteur que les tablettes
             serveurs.append(await serveur_web.demarrer(adresse_web, port_web, A.VERSION, service=service_web))
             print(f"Client web (HTTP) sur {adresse_web}:{port_web}, cookie de session obligatoire hors page d'accueil")
+            https = serveur_web.ecoute_https()
+            if https and not service_web.hote:
+                print("Client web : écoute chiffrée ignorée, client_web.hote n'est pas réglé")
+            elif https:  # réseau local (0.69.0) : même service, chiffré, certificat du nom de client_web.hote
+                port_https, certificat, cle = https
+                try:
+                    contexte = serveur_web.ContexteHttps(A.DONNEES / certificat, A.DONNEES / cle)
+                    serveurs.append(await serveur_web.demarrer(serveur_web.ADRESSE_RESEAU, port_https, A.VERSION,
+                                                               service=service_web, https=contexte))
+                    invites = ", ".join(str(r) for r in service_web.wifi) or "aucun"
+                    print(f"Client web (HTTPS) sur le port {port_https} pour {service_web.hote}, invités du Wi-Fi : "
+                          f"{invites}")
+                except (OSError, ssl.SSLError) as e:
+                    print(f"Client web : écoute chiffrée non démarrée sur le port {port_https} ({type(e).__name__})")
         except OSError as e:  # un port web pris ne doit pas empêcher les satellites de servir
             print(f"Client web non démarré sur {adresse_web}:{port_web} : {e}")
     print(f"Serveur satellite v{A.VERSION}, port {args.port}"
